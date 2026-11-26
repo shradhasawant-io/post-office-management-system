@@ -6,7 +6,6 @@ import com.postoffice.agent.entity.Admin;
 import com.postoffice.agent.entity.Agent;
 import com.postoffice.agent.enums.AgentStatus;
 import com.postoffice.agent.exception.BusinessException;
-import com.postoffice.agent.exception.ConflictException;
 import com.postoffice.agent.exception.ResourceNotFoundException;
 import com.postoffice.agent.mapper.AgentMapper;
 import com.postoffice.agent.repository.AdminRepository;
@@ -32,17 +31,20 @@ public class AgentServiceImpl implements AgentService {
     private final AdminRepository adminRepository;
     private final PasswordEncoder passwordEncoder;
     private final AuthenticatedAdminService authenticatedAdminService;
+    private final UsernameUniquenessService usernameUniquenessService;
 
     public AgentServiceImpl(
             AgentRepository agentRepository,
             AdminRepository adminRepository,
             PasswordEncoder passwordEncoder,
-            AuthenticatedAdminService authenticatedAdminService) {
+            AuthenticatedAdminService authenticatedAdminService,
+            UsernameUniquenessService usernameUniquenessService) {
 
         this.agentRepository = agentRepository;
         this.adminRepository = adminRepository;
         this.passwordEncoder = passwordEncoder;
         this.authenticatedAdminService = authenticatedAdminService;
+        this.usernameUniquenessService = usernameUniquenessService;
     }
 
 
@@ -50,6 +52,8 @@ public class AgentServiceImpl implements AgentService {
     @Override
     @Transactional
     public AgentResponse createAgent(AgentRequest request) {
+
+        usernameUniquenessService.acquireGlobalUsernameLock();
 
         Long authenticatedAdminId = authenticatedAdminService.getAuthenticatedAdminId();
 
@@ -62,13 +66,9 @@ public class AgentServiceImpl implements AgentService {
                 .orElseThrow(() ->
                         new ResourceNotFoundException("Authenticated admin not found"));
 
-        // Duplicate username check
-        if (agentRepository.existsByAgentUsername(request.getAgentUsername())) {
-
-            log.warn("Agent creation failed. Username already exists: {}", request.getAgentUsername());
-
-            throw new BusinessException("Agent username already exists");
-        }
+        // Check the shared username namespace across Admin and Agent tables.
+        usernameUniquenessService.validateAgentUsername(
+                request.getAgentUsername(), null);
 
         // Convert request to entity
         Agent agent = AgentMapper.toEntity(request);
@@ -152,6 +152,9 @@ public class AgentServiceImpl implements AgentService {
     @Transactional
     public AgentResponse updateAgent(Long agentId, AgentRequest request) {
 
+        // Acquire before repository reads for a current, serialized uniqueness check.
+        usernameUniquenessService.acquireGlobalUsernameLock();
+
         Long authenticatedAdminId = authenticatedAdminService.getAuthenticatedAdminId();
 
         log.info("Admin {} attempting to update Agent {}", authenticatedAdminId, agentId);
@@ -169,23 +172,16 @@ public class AgentServiceImpl implements AgentService {
             throw new BusinessException("Cannot update an inactive agent");
         }
 
-        // 4. Check duplicate username
-        if (agentRepository.existsByAgentUsernameAndAgentIdNot(
-                request.getAgentUsername(), agentId)) {
+        // 4. Check username uniqueness across both tables, excluding this Agent.
+        if (request.getAgentUsername() != null
+                && !request.getAgentUsername().isBlank()
+                && !request.getAgentUsername().equals(agent.getAgentUsername())) {
 
-            log.warn(
-                    "Agent update failed. Username '{}' is already used by another agent.",
-                    request.getAgentUsername()
-            );
+            usernameUniquenessService.validateAgentUsername(
+                    request.getAgentUsername(), agentId);
 
-            throw new ConflictException(
-                    "Agent username '" + request.getAgentUsername()
-                            + "' is already in use by another agent."
-            );
+            agent.setAgentUsername(request.getAgentUsername());
         }
-
-        // 5. Update username
-        agent.setAgentUsername(request.getAgentUsername());
 
         // 6. Update name and recovery email
         agent.setAgentName(request.getAgentName());

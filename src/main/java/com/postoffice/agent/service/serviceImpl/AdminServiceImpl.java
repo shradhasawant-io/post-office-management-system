@@ -6,16 +6,12 @@ import com.postoffice.agent.entity.Admin;
 import com.postoffice.agent.enums.AdminStatus;
 import com.postoffice.agent.exception.BusinessException;
 import com.postoffice.agent.exception.ConflictException;
-import com.postoffice.agent.exception.ResourceNotFoundException;
 import com.postoffice.agent.mapper.AdminMapper;
 import com.postoffice.agent.repository.AdminRepository;
 import com.postoffice.agent.service.AdminService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
@@ -25,31 +21,25 @@ import java.util.List;
 public class AdminServiceImpl implements AdminService {
 
     private final AdminRepository adminRepository;
-    private static final String ADMIN_CREATION_LOCK = "post_office_admin_creation";
-
     private final PasswordEncoder passwordEncoder;
-    private final JdbcTemplate jdbcTemplate;
+    private final UsernameUniquenessService usernameUniquenessService;
 
     public AdminServiceImpl(
             AdminRepository adminRepository,
             PasswordEncoder passwordEncoder,
-            JdbcTemplate jdbcTemplate) {
+            UsernameUniquenessService usernameUniquenessService) {
         this.adminRepository = adminRepository;
         this.passwordEncoder = passwordEncoder;
-        this.jdbcTemplate = jdbcTemplate;
+        this.usernameUniquenessService = usernameUniquenessService;
     }
 
     @Override
     @Transactional
     public AdminResponse createFirstAdmin(AdminRequest request) {
 
-        /*
-         * MySQL named locks are shared across application instances. The lock is
-         * held until the transaction finishes, so another request cannot pass
-         * the count check while this Admin insert is still uncommitted.
-         */
-        acquireAdminCreationLock();
+        usernameUniquenessService.acquireGlobalUsernameLock();
 
+        // Allow public creation only for the first admin
         if (adminRepository.count() > 0) {
             throw new ConflictException(
                     "An admin already exists. Only one admin can be created in the application."
@@ -58,66 +48,18 @@ public class AdminServiceImpl implements AdminService {
 
         log.info("Creating the first admin with username: {}", request.getUsername());
 
-        if (adminRepository.existsByUsername(request.getUsername())) {
-            throw new ConflictException("Admin username already exists");
-        }
+        usernameUniquenessService.validateAdminUsername(request.getUsername(), null);
 
         Admin admin = AdminMapper.toEntity(request);
+
         admin.setPassword(passwordEncoder.encode(request.getPassword()));
         admin.setAdminStatus(AdminStatus.ACTIVE);
 
         Admin savedAdmin = adminRepository.save(admin);
 
-        log.info("First and only admin created successfully. Admin ID: {}", savedAdmin.getAdminId());
+        log.info("First admin created successfully. Admin ID: {}", savedAdmin.getAdminId());
 
         return AdminMapper.toResponse(savedAdmin);
-    }
-
-    /**
-     * Acquires a MySQL session-level lock and releases it only after the
-     * surrounding Spring transaction commits or rolls back.
-     */
-    private void acquireAdminCreationLock() {
-
-        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
-            throw new IllegalStateException(
-                    "Admin creation must run inside an active transaction."
-            );
-        }
-
-        Integer lockAcquired = jdbcTemplate.queryForObject(
-                "SELECT GET_LOCK(?, 10)",
-                Integer.class,
-                ADMIN_CREATION_LOCK
-        );
-
-        if (!Integer.valueOf(1).equals(lockAcquired)) {
-            throw new ConflictException(
-                    "Admin creation is already being processed. Please try again."
-            );
-        }
-
-        TransactionSynchronizationManager.registerSynchronization(
-                new TransactionSynchronization() {
-                    @Override
-                    public void afterCompletion(int status) {
-                        try {
-                            Integer lockReleased = jdbcTemplate.queryForObject(
-                                    "SELECT RELEASE_LOCK(?)",
-                                    Integer.class,
-                                    ADMIN_CREATION_LOCK
-                            );
-
-                            if (!Integer.valueOf(1).equals(lockReleased)) {
-                                log.error("Could not release the Admin creation database lock. Result: {}", lockReleased);
-                            }
-                        } catch (Exception exception) {
-                            // Do not hide the transaction result; closing the DB session also releases its named locks.
-                            log.error("Error while releasing the Admin creation database lock", exception);
-                        }
-                    }
-                }
-        );
     }
 
     //Get Admins By ID
@@ -153,6 +95,10 @@ public class AdminServiceImpl implements AdminService {
     @Transactional
     public AdminResponse updateAdmin(Long adminId, AdminRequest request) {
 
+        // Acquire before repository reads so a waiting transaction does not
+        // validate against an earlier MySQL REPEATABLE READ snapshot.
+        usernameUniquenessService.acquireGlobalUsernameLock();
+
         log.info("Updating admin with ID: {}", adminId);
 
         Admin existingAdmin = adminRepository.findById(adminId)
@@ -166,9 +112,8 @@ public class AdminServiceImpl implements AdminService {
                 && !request.getUsername().isBlank()
                 && !request.getUsername().equals(existingAdmin.getUsername())) {
 
-            if (adminRepository.existsByUsername(request.getUsername())) {
-                throw new ResourceNotFoundException("Admin not found with id: " + adminId);
-            }
+            usernameUniquenessService.validateAdminUsername(
+                    request.getUsername(), adminId);
 
             existingAdmin.setUsername(request.getUsername());
         }
