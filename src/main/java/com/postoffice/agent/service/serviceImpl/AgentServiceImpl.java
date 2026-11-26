@@ -6,6 +6,7 @@ import com.postoffice.agent.entity.Admin;
 import com.postoffice.agent.entity.Agent;
 import com.postoffice.agent.enums.AgentStatus;
 import com.postoffice.agent.exception.BusinessException;
+import com.postoffice.agent.exception.ConflictException;
 import com.postoffice.agent.exception.ResourceNotFoundException;
 import com.postoffice.agent.mapper.AgentMapper;
 import com.postoffice.agent.repository.AdminRepository;
@@ -169,9 +170,18 @@ public class AgentServiceImpl implements AgentService {
         }
 
         // 4. Check duplicate username
-        if (agentRepository.existsByAgentUsernameAndAgentId(request.getAgentUsername(), agentId)) {
+        if (agentRepository.existsByAgentUsernameAndAgentIdNot(
+                request.getAgentUsername(), agentId)) {
 
-            throw new BusinessException("Agent username already exists");
+            log.warn(
+                    "Agent update failed. Username '{}' is already used by another agent.",
+                    request.getAgentUsername()
+            );
+
+            throw new ConflictException(
+                    "Agent username '" + request.getAgentUsername()
+                            + "' is already in use by another agent."
+            );
         }
 
         // 5. Update username
