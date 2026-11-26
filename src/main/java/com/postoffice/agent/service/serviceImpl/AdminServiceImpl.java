@@ -11,11 +11,12 @@ import com.postoffice.agent.mapper.AdminMapper;
 import com.postoffice.agent.repository.AdminRepository;
 import com.postoffice.agent.service.AdminService;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
 
@@ -24,22 +25,34 @@ import java.util.List;
 public class AdminServiceImpl implements AdminService {
 
     private final AdminRepository adminRepository;
-    private final PasswordEncoder passwordEncoder;
+    private static final String ADMIN_CREATION_LOCK = "post_office_admin_creation";
 
-    public AdminServiceImpl(AdminRepository adminRepository, PasswordEncoder passwordEncoder) {
+    private final PasswordEncoder passwordEncoder;
+    private final JdbcTemplate jdbcTemplate;
+
+    public AdminServiceImpl(
+            AdminRepository adminRepository,
+            PasswordEncoder passwordEncoder,
+            JdbcTemplate jdbcTemplate) {
         this.adminRepository = adminRepository;
         this.passwordEncoder = passwordEncoder;
+        this.jdbcTemplate = jdbcTemplate;
     }
 
     @Override
     @Transactional
     public AdminResponse createFirstAdmin(AdminRequest request) {
 
-        // Allow public creation only for the first admin
+        /*
+         * MySQL named locks are shared across application instances. The lock is
+         * held until the transaction finishes, so another request cannot pass
+         * the count check while this Admin insert is still uncommitted.
+         */
+        acquireAdminCreationLock();
+
         if (adminRepository.count() > 0) {
-            throw new ResponseStatusException(
-                    HttpStatus.CONFLICT,
-                    "An admin already exists. Only an existing admin can create another admin."
+            throw new ConflictException(
+                    "An admin already exists. Only one admin can be created in the application."
             );
         }
 
@@ -50,40 +63,61 @@ public class AdminServiceImpl implements AdminService {
         }
 
         Admin admin = AdminMapper.toEntity(request);
-
         admin.setPassword(passwordEncoder.encode(request.getPassword()));
         admin.setAdminStatus(AdminStatus.ACTIVE);
 
         Admin savedAdmin = adminRepository.save(admin);
 
-        log.info("First admin created successfully. Admin ID: {}", savedAdmin.getAdminId());
+        log.info("First and only admin created successfully. Admin ID: {}", savedAdmin.getAdminId());
 
         return AdminMapper.toResponse(savedAdmin);
     }
 
-    //Create Admins
-    @Override
-    @Transactional
-    public AdminResponse createAdmin(AdminRequest request) {
+    /**
+     * Acquires a MySQL session-level lock and releases it only after the
+     * surrounding Spring transaction commits or rolls back.
+     */
+    private void acquireAdminCreationLock() {
 
-        log.info("Attempting to create admin with username: {}", request.getUsername());
-
-        if (adminRepository.existsByUsername(request.getUsername())) {
-            log.warn("Admin creation failed. Username already exists: {}", request.getUsername());
-            throw new ConflictException("Admin username already exists");
+        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+            throw new IllegalStateException(
+                    "Admin creation must run inside an active transaction."
+            );
         }
 
-        Admin admin = AdminMapper.toEntity(request);
+        Integer lockAcquired = jdbcTemplate.queryForObject(
+                "SELECT GET_LOCK(?, 10)",
+                Integer.class,
+                ADMIN_CREATION_LOCK
+        );
 
-        admin.setPassword(passwordEncoder.encode(request.getPassword()));
+        if (!Integer.valueOf(1).equals(lockAcquired)) {
+            throw new ConflictException(
+                    "Admin creation is already being processed. Please try again."
+            );
+        }
 
-        admin.setAdminStatus(AdminStatus.ACTIVE);
+        TransactionSynchronizationManager.registerSynchronization(
+                new TransactionSynchronization() {
+                    @Override
+                    public void afterCompletion(int status) {
+                        try {
+                            Integer lockReleased = jdbcTemplate.queryForObject(
+                                    "SELECT RELEASE_LOCK(?)",
+                                    Integer.class,
+                                    ADMIN_CREATION_LOCK
+                            );
 
-        Admin savedAdmin = adminRepository.save(admin);
-
-        log.info("Admin created successfully. Admin ID: {}", savedAdmin.getAdminId());
-
-        return AdminMapper.toResponse(savedAdmin);
+                            if (!Integer.valueOf(1).equals(lockReleased)) {
+                                log.error("Could not release the Admin creation database lock. Result: {}", lockReleased);
+                            }
+                        } catch (Exception exception) {
+                            // Do not hide the transaction result; closing the DB session also releases its named locks.
+                            log.error("Error while releasing the Admin creation database lock", exception);
+                        }
+                    }
+                }
+        );
     }
 
     //Get Admins By ID

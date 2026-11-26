@@ -9,8 +9,6 @@ public interface AdminService {
 
     AdminResponse createFirstAdmin(AdminRequest request);
 
-    AdminResponse createAdmin(AdminRequest request);
-
     AdminResponse getAdminById(Long adminId);
 
     List<AdminResponse> getAllAdmins();
