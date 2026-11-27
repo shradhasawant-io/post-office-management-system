@@ -25,7 +25,7 @@ public class AccountController {
     @PostMapping
     @PreAuthorize("hasRole('AGENT')")
     @ResponseStatus(HttpStatus.CREATED)
-    public AccountResponse createAccount(@RequestBody AccountRequest request) {
+    public AccountResponse createAccount(@Valid @RequestBody AccountRequest request) {
         return accountService.createAccount(request);
     }
 

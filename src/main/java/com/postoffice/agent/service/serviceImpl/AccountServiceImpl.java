@@ -300,17 +300,34 @@ public class AccountServiceImpl implements AccountService {
             throw new BusinessException("Customer Code is required");
         }
 
-        // Find the account only if it belongs to this agent
+        if (request.getDepositAmount() == null
+                || request.getDepositAmount().signum() <= 0) {
+            throw new BusinessException("Deposit amount must be greater than zero");
+        }
+
+        if (request.getStartDate() == null) {
+            throw new BusinessException("Account start date is required");
+        }
+
+        // Lock the account row before reading/updating it. Deposit operations use
+        // the same row lock, so a deposit cannot race with this integrity check.
         Account account = accountRepository
-                .findByAccountIdAndCustomer_Agent_AgentId(accountId, agentId)
+                .findByAccountIdAndAgentIdForUpdate(accountId, agentId)
                 .orElseThrow(() ->
                         new ResourceNotFoundException("Account not found")
                 );
 
-        // Find the requested customer
+        // Inactive accounts are read-only.
+        if (account.getAccountStatus() == AccountStatus.INACTIVE) {
+            throw new BusinessException(
+                    "Inactive accounts cannot be updated"
+            );
+        }
+
+        // Find the requested customer only within the authenticated agent's scope.
         Customer customer = resolveCustomerForAgent(request, agentId);
 
-        // Do not allow changing the account's customer
+        // Do not allow changing the account's customer.
         if (!account.getCustomer().getCustomerId()
                 .equals(customer.getCustomerId())) {
             throw new BusinessException(
@@ -323,13 +340,38 @@ public class AccountServiceImpl implements AccountService {
                 request.getFrequency()
         );
 
-        // Update editable fields only
-        account.setAccountType(request.getAccountType());
-        account.setDepositAmount(request.getDepositAmount());
-        account.setFrequency(request.getFrequency());
-        account.setStartDate(request.getStartDate());
+        boolean depositAmountChanged = account.getDepositAmount() == null
+                || account.getDepositAmount().compareTo(request.getDepositAmount()) != 0;
+        boolean startDateChanged = account.getStartDate() == null
+                || !account.getStartDate().equals(request.getStartDate());
 
-        // Do not change account number, agent, or current balance
+        // Protect the original account terms once any transaction exists.
+        // This includes the opening deposit created during account creation.
+        if (depositAmountChanged || startDateChanged) {
+            long transactionCount = transactionRepository
+                    .countByTransactionAccountId_AccountId(accountId);
+
+            if (transactionCount > 0) {
+                throw new BusinessException(
+                        "Account start date and deposit amount cannot be changed after transactions have been recorded"
+                );
+            }
+        }
+
+        // Update only the fields already editable in the existing API.
+        // Customer, account number, agent, balance and account status remain unchanged.
+        account.setAccountType(request.getAccountType());
+        account.setFrequency(request.getFrequency());
+
+        if (depositAmountChanged) {
+            account.setDepositAmount(request.getDepositAmount());
+        }
+
+        if (startDateChanged) {
+            account.setStartDate(request.getStartDate());
+        }
+
+        // The transaction is atomic: if any validation fails, nothing is persisted.
         Account updatedAccount = accountRepository.save(account);
 
         log.info(

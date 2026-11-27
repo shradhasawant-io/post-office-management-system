@@ -16,6 +16,20 @@ public interface AccountRepository extends JpaRepository<Account, Long>, JpaSpec
 
     Optional<Account> findByAccountIdAndCustomer_Agent_AgentId(Long accountId, Long agentId);
 
+    // Locks the account row while an agent updates it, serializing updates with deposits.
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("""
+            SELECT a
+            FROM Account a
+            JOIN a.customer c
+            WHERE a.accountId = :accountId
+              AND c.agent.agentId = :agentId
+            """)
+    Optional<Account> findByAccountIdAndAgentIdForUpdate(
+            @Param("accountId") Long accountId,
+            @Param("agentId") Long agentId
+    );
+
     boolean existsByAccountNumber(String accountNumber);
 
     Optional<Account> findByCreationIdempotencyKey(String creationIdempotencyKey);

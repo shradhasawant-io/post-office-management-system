@@ -129,6 +129,8 @@ public interface TransactionRepository extends JpaRepository<Transaction, Long> 
             @Param("paymentMode") PaymentMode paymentMode
     );
 
+    long countByTransactionAccountId_AccountId(Long accountId);
+
     List<Transaction> findByTransactionAccountId_AccountId(Long accountId);
 
     // Loads historical transactions for all accounts being deactivated.
