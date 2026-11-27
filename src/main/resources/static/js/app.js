@@ -19,7 +19,6 @@ const ENUMS = {
   accountType: ['DAILY_SAVING', 'MONTHLY_SAVING'],
   frequency: ['DAILY', 'MONTHLY'],
   paymentMode: ['CASH', 'UPI', 'BANK_TRANSFER'],
-  accountStatus: ['ACTIVE', 'INACTIVE'],
 };
 
 const state = {
@@ -684,13 +683,7 @@ function accountForm(
         label: 'Start date',
         type: 'date',
         required: true
-      },
-      ...(existing ? [{
-        name: 'accountStatus',
-        label: 'Account status',
-        options: ENUMS.accountStatus,
-        required: true
-      }] : [])
+      }
     ],
 
     values:
@@ -878,11 +871,6 @@ const customerCols = [
       esc(c.city)
   ],
 
-  [
-    'Status',
-    (c) =>
-      badge(c.status)
-  ],
 
   [
     'Agent',
@@ -1000,11 +988,6 @@ const txCols = [
       badge(t.transactionType)
   ],
 
-  [
-    'Status',
-    (t) =>
-      badge(t.transactionStatus ?? 'ACTIVE')
-  ],
 
   [
     'Installment Count',

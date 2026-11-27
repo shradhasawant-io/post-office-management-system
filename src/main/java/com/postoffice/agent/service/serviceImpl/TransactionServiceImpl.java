@@ -304,8 +304,11 @@ public class TransactionServiceImpl implements TransactionService {
 
         // 3. Fetch only this account's transactions in sequence order.
         List<Transaction> transactions =
-                transactionRepository.findByTransactionAccountId_AccountIdOrderByTransactionIdAsc(accountId);
-
+                transactionRepository
+                        .findByTransactionAccountId_AccountIdAndTransactionAccountId_AccountStatusOrderByTransactionIdAsc(
+                                accountId,
+                                AccountStatus.ACTIVE
+                        );
         List<TransactionResponse> responses = transactions.stream()
                 .map(this::toResponseWithInstallmentCount)
                 .toList();
@@ -337,10 +340,10 @@ public class TransactionServiceImpl implements TransactionService {
                 ));
 
         List<Transaction> transactions = transactionRepository
-                .findByTransactionAccountId_AccountIdOrderByTransactionIdAsc(
-                        account.getAccountId()
+                .findByTransactionAccountId_AccountIdAndTransactionAccountId_AccountStatusOrderByTransactionIdAsc(
+                        account.getAccountId(),
+                        AccountStatus.ACTIVE
                 );
-
         List<TransactionResponse> responses = transactions.stream()
                 .map(this::toResponseWithInstallmentCount)
                 .toList();
