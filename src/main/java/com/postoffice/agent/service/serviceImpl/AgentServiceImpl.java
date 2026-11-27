@@ -228,6 +228,10 @@ public class AgentServiceImpl implements AgentService {
         // Ownership check
         validateAdminOwnership(agent, authenticatedAdminId);
 
+        if (agent.getAgentStatus() == AgentStatus.INACTIVE) {
+            throw new BusinessException("Agent is already inactive");
+        }
+
         // Change status
         agent.setAgentStatus(AgentStatus.INACTIVE);
 

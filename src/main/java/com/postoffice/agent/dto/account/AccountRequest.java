@@ -1,6 +1,7 @@
 package com.postoffice.agent.dto.account;
 
 import com.postoffice.agent.enums.AccountType;
+import com.postoffice.agent.enums.AccountStatus;
 import com.postoffice.agent.enums.Frequency;
 import com.postoffice.agent.enums.PaymentMode;
 import lombok.AllArgsConstructor;
@@ -50,4 +51,7 @@ public class AccountRequest {
 
     @NotNull(message = "Account start date is required")
     private LocalDate startDate;
+
+    // Optional on update for backward compatibility with existing API clients.
+    private AccountStatus accountStatus;
 }

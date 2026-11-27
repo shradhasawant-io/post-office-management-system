@@ -371,6 +371,13 @@ public class AccountServiceImpl implements AccountService {
             account.setStartDate(request.getStartDate());
         }
 
+        // Status is optional for backward compatibility. An ACTIVE account may
+        // be deactivated during this edit; an already INACTIVE account was
+        // rejected above and therefore cannot be reactivated through this API.
+        if (request.getAccountStatus() != null) {
+            account.setAccountStatus(request.getAccountStatus());
+        }
+
         // The transaction is atomic: if any validation fails, nothing is persisted.
         Account updatedAccount = accountRepository.save(account);
 

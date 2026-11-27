@@ -6,9 +6,11 @@ import com.postoffice.agent.entity.Admin;
 import com.postoffice.agent.enums.AdminStatus;
 import com.postoffice.agent.exception.BusinessException;
 import com.postoffice.agent.exception.ConflictException;
+import com.postoffice.agent.exception.ResourceNotFoundException;
 import com.postoffice.agent.mapper.AdminMapper;
 import com.postoffice.agent.repository.AdminRepository;
 import com.postoffice.agent.service.AdminService;
+import com.postoffice.agent.security.AuthenticatedAdminService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -23,14 +25,17 @@ public class AdminServiceImpl implements AdminService {
     private final AdminRepository adminRepository;
     private final PasswordEncoder passwordEncoder;
     private final UsernameUniquenessService usernameUniquenessService;
+    private final AuthenticatedAdminService authenticatedAdminService;
 
     public AdminServiceImpl(
             AdminRepository adminRepository,
             PasswordEncoder passwordEncoder,
-            UsernameUniquenessService usernameUniquenessService) {
+            UsernameUniquenessService usernameUniquenessService,
+            AuthenticatedAdminService authenticatedAdminService) {
         this.adminRepository = adminRepository;
         this.passwordEncoder = passwordEncoder;
         this.usernameUniquenessService = usernameUniquenessService;
+        this.authenticatedAdminService = authenticatedAdminService;
     }
 
     @Override
@@ -148,27 +153,47 @@ public class AdminServiceImpl implements AdminService {
     @Transactional
     public AdminResponse deactivateAdmin(Long adminId) {
 
-        log.info("Deactivating admin with ID: {}", adminId);
+        Long authenticatedAdminId =
+                authenticatedAdminService.getAuthenticatedAdminId();
+
+        // Lock every currently active Admin row in a deterministic order.
+        // Concurrent deactivation requests serialize on these rows.
+        List<Admin> activeAdmins =
+                adminRepository.findAllByAdminStatusOrderByAdminIdAsc(
+                        AdminStatus.ACTIVE
+                );
+
+        if (authenticatedAdminId.equals(adminId)) {
+            throw new BusinessException(
+                    "You cannot deactivate your own admin account"
+            );
+        }
 
         Admin admin = adminRepository.findById(adminId)
-                .orElseThrow(() -> {
-
-                    log.warn("Admin deactivation failed. Admin not found with ID: {}", adminId);
-                    return new RuntimeException("Admin not found with id: " + adminId);
-                });
-
+                .orElseThrow(() ->
+                        new ResourceNotFoundException(
+                                "Admin not found with id: " + adminId
+                        )
+                );
 
         if (admin.getAdminStatus() == AdminStatus.INACTIVE) {
-
-            log.warn("Admin is already inactive. Admin ID: {}", adminId);
             throw new BusinessException("Admin is already inactive");
         }
 
+        if (activeAdmins.size() <= 1) {
+            throw new BusinessException(
+                    "The last active admin cannot be deactivated"
+            );
+        }
 
         admin.setAdminStatus(AdminStatus.INACTIVE);
         Admin deactivatedAdmin = adminRepository.save(admin);
 
-        log.info("Admin deactivated successfully. Admin ID: {}", adminId);
+        log.info(
+                "Admin {} deactivated by Admin {}",
+                adminId,
+                authenticatedAdminId
+        );
 
         return AdminMapper.toResponse(deactivatedAdmin);
     }
