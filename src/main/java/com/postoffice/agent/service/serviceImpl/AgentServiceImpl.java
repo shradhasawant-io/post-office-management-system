@@ -124,8 +124,10 @@ public class AgentServiceImpl implements AgentService {
 
         log.info("Admin {} requesting all agents", authenticatedAdminId);
 
-        // Fetch all agents, regardless of the creating admin
-        List<Agent> agents = agentRepository.findAll();
+        // Retrieve only agents created by the currently authenticated Admin.
+        // Ownership is enforced in the database query, not by frontend filtering.
+        List<Agent> agents =
+                agentRepository.findByCreatedBy_AdminId(authenticatedAdminId);
 
         return agents.stream()
                 .map(AgentMapper::toResponse)
