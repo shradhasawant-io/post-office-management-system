@@ -422,6 +422,50 @@ function table(
   `;
 }
 
+function paginationMarkup(page, pageSize) {
+  const total = Number(page?.totalElements ?? 0);
+  const current = Number(page?.number ?? 0);
+  const totalPages = Number(page?.totalPages ?? 0);
+  const from = total === 0 ? 0 : current * pageSize + 1;
+  const to = Math.min((current + 1) * pageSize, total);
+  const displayPages = Math.max(totalPages, 1);
+
+  return `
+    <div class="pagination">
+      <span class="muted">Showing ${from}-${to} of ${total} records</span>
+      <div class="pagination-controls">
+        <label class="page-size-label">
+          Rows
+          <select id="page-size">
+            ${[10, 20, 50, 100].map(size =>
+              `<option value="${size}" ${size === pageSize ? 'selected' : ''}>${size}</option>`
+            ).join('')}
+          </select>
+        </label>
+        <button class="btn sm" id="page-prev" ${page?.first || totalPages <= 1 ? 'disabled' : ''}>Previous</button>
+        <span class="muted">Page ${current + 1} of ${displayPages}</span>
+        <button class="btn sm" id="page-next" ${page?.last || totalPages <= 1 ? 'disabled' : ''}>Next</button>
+      </div>
+    </div>
+  `;
+}
+
+function bindPagination(page, pageSize, onPageChange) {
+  const previous = $('#page-prev');
+  const next = $('#page-next');
+  const sizeSelect = $('#page-size');
+
+  if (previous) {
+    previous.onclick = () => onPageChange(Math.max(0, page.number - 1), pageSize);
+  }
+  if (next) {
+    next.onclick = () => onPageChange(page.number + 1, pageSize);
+  }
+  if (sizeSelect) {
+    sizeSelect.onchange = () => onPageChange(0, Number(sizeSelect.value));
+  }
+}
+
 
 const act = (
   name,
@@ -1363,179 +1407,106 @@ async function adminAgents() {
 }
 
 
-async function adminCustomers(
-  ctx = {}
-) {
-
-  setActions(
-    ctx.agent
-      ? `
-        <span class="muted">
-          Agent:
-          ${esc(ctx.agent.agentName)}
-        </span>
-
-        <button
-          class="btn"
-          id="all">
-          Show all
-        </button>
-      `
-      : ''
-  );
+async function adminCustomers(ctx = {}) {
+  setActions(ctx.agent ? `
+    <span class="muted">Agent: ${esc(ctx.agent.agentName)}</span>
+    <button class="btn" id="all">Show all</button>
+  ` : '');
 
   if (ctx.agent) {
-
-    $('#all').onclick =
-      () =>
-        showView(
-          'customers'
-        );
+    $('#all').onclick = () => showView('customers');
   }
 
-  loading();
-
-  try {
-
-    const rows =
-      await api(
-        'GET',
-
-        ctx.agent
-          ? `/api/customers/agents/${ctx.agent.agentId}`
-          : '/api/customers'
-      );
-
-    body(
-      table(
-        customerCols,
-        rows
-      )
-    );
-
-  } catch (e) {
-
-    failed(e);
-
-  }
+  let pageSize = 20;
+  const load = async (pageNumber = 0) => {
+    loading();
+    try {
+      const endpoint = ctx.agent
+        ? `/api/customers/agents/${ctx.agent.agentId}`
+        : '/api/customers';
+      const result = await api('GET', `${endpoint}?page=${pageNumber}&size=${pageSize}`);
+      if (!Array.isArray(result?.content)) {
+        throw new Error('Unexpected paginated response from the customers API.');
+      }
+      body(table(customerCols, result.content) + paginationMarkup(result, pageSize));
+      bindPagination(result, pageSize, (nextPage, nextSize) => {
+        pageSize = nextSize;
+        load(nextPage);
+      });
+    } catch (e) {
+      failed(e);
+    }
+  };
+  load();
 }
 
 
-async function adminAccounts(
-  ctx = {}
-) {
-
-  setActions(
-    ctx.agent
-      ? `
-        <span class="muted">
-          Agent:
-          ${esc(ctx.agent.agentName)}
-        </span>
-
-        <button
-          class="btn"
-          id="all">
-          Show all
-        </button>
-      `
-      : ''
-  );
+async function adminAccounts(ctx = {}) {
+  setActions(ctx.agent ? `
+    <span class="muted">Agent: ${esc(ctx.agent.agentName)}</span>
+    <button class="btn" id="all">Show all</button>
+  ` : '');
 
   if (ctx.agent) {
-
-    $('#all').onclick =
-      () =>
-        showView(
-          'accounts'
-        );
+    $('#all').onclick = () => showView('accounts');
   }
 
-  loading();
-
-  try {
-
-    const rows =
-      await api(
-        'GET',
-
-        ctx.agent
-          ? `/api/accounts/agents/${ctx.agent.agentId}`
-          : '/api/accounts'
-      );
-
-    body(
-      table(
-        accountCols,
-        rows
-      )
-    );
-
-  } catch (e) {
-
-    failed(e);
-
-  }
+  let pageSize = 20;
+  const load = async (pageNumber = 0) => {
+    loading();
+    try {
+      const endpoint = ctx.agent
+        ? `/api/accounts/agents/${ctx.agent.agentId}`
+        : '/api/accounts';
+      const result = await api('GET', `${endpoint}?page=${pageNumber}&size=${pageSize}`);
+      if (!Array.isArray(result?.content)) {
+        throw new Error('Unexpected paginated response from the accounts API.');
+      }
+      body(table(accountCols, result.content) + paginationMarkup(result, pageSize));
+      bindPagination(result, pageSize, (nextPage, nextSize) => {
+        pageSize = nextSize;
+        load(nextPage);
+      });
+    } catch (e) {
+      failed(e);
+    }
+  };
+  load();
 }
 
 
-async function adminTransactions(
-  ctx = {}
-) {
-
-  setActions(
-    ctx.agent
-      ? `
-        <span class="muted">
-          Agent:
-          ${esc(ctx.agent.agentName)}
-        </span>
-
-        <button
-          class="btn"
-          id="all">
-          Show all
-        </button>
-      `
-      : ''
-  );
+async function adminTransactions(ctx = {}) {
+  setActions(ctx.agent ? `
+    <span class="muted">Agent: ${esc(ctx.agent.agentName)}</span>
+    <button class="btn" id="all">Show all</button>
+  ` : '');
 
   if (ctx.agent) {
-
-    $('#all').onclick =
-      () =>
-        showView(
-          'transactions'
-        );
+    $('#all').onclick = () => showView('transactions');
   }
 
-  loading();
-
-  try {
-
-    const rows =
-      await api(
-        'GET',
-
-        ctx.agent
-          ? `/api/transactions/agents/${ctx.agent.agentId}`
-          : '/api/transactions'
-      );
-
-    body(
-      table(
-        txCols,
-        rows
-      )
-    );
-
-  } catch (e) {
-
-    failed(e);
-
-  }
+  let pageSize = 20;
+  const load = async (pageNumber = 0) => {
+    loading();
+    try {
+      const endpoint = ctx.agent
+        ? `/api/transactions/agents/${ctx.agent.agentId}`
+        : '/api/transactions';
+      const result = await api('GET', `${endpoint}?page=${pageNumber}&size=${pageSize}`);
+      if (!Array.isArray(result?.content)) {
+        throw new Error('Unexpected paginated response from the transactions API.');
+      }
+      body(table(txCols, result.content) + paginationMarkup(result, pageSize));
+      bindPagination(result, pageSize, (nextPage, nextSize) => {
+        pageSize = nextSize;
+        load(nextPage);
+      });
+    } catch (e) {
+      failed(e);
+    }
+  };
+  load();
 }
-
 
 /* ========================================================== ADMIN ADMINS */
 
@@ -1720,159 +1691,77 @@ async function adminAdmins() {
  * matches on substring, so an empty keyword returns the agent's full roster.
  */
 async function agentCustomers() {
+  setActions(`
+    <input id="q" placeholder="Search name / mobile / email / account">
+    <button class="btn primary" id="add">+ New customer</button>
+  `);
 
-  setActions(
-    `
-      <input
-        id="q"
-        placeholder="Search name / mobile / email / account">
-
-      <button
-        class="btn primary"
-        id="add">
-        + New customer
-      </button>
-    `
-  );
-
-  const run =
-    async () => {
-
-      loading();
-
-      try {
-
-        const rows =
-          await api(
-            'GET',
-            `/api/customers/search?keyword=${encodeURIComponent(
-              $('#q').value.trim()
-            )}`
-          );
-
-        body(
-          table(
-
-            customerCols.slice(
-              0,
-              8
-            ),
-
-            rows,
-
-            (c, i) =>
-              act(
-                'edit',
-                i,
-                'Edit'
-              ) +
-
-              act(
-                'account',
-                i,
-                'New account'
-              ) +
-
-              act(
-                'delete',
-                i,
-                'Delete',
-                'danger'
-              )
-          )
-        );
-
-        bindActions(
-          rows,
-          {
-
-            edit:
-              (c) =>
-                customerForm(
-                  c,
-                  run
-                ),
-
-            account:
-              (c) =>
-                accountForm(
-                  null,
-                  c.customerCode,
-                  () =>
-                    showView(
-                      'accounts'
-                    )
-                ),
-
-            delete:
-              async (c) => {
-                const confirmed = window.confirm(
-                  `Deactivate customer ${c.name} (${c.customerCode})?\n\n` +
-                  'The customer will be removed from the active customer list. ' +
-                  'All linked accounts and transactions will be marked INACTIVE. ' +
-                  'Account balances and historical financial records will be preserved.'
-                );
-
-                if (!confirmed) {
-                  return;
-                }
-
-                try {
-                  await api(
-                    'DELETE',
-                    `/api/customers/${c.id}`
-                  );
-
-                  toast('Customer deactivated. Linked accounts and transactions are now inactive.');
-                  await run();
-                } catch (e) {
-                  toast(e.message);
-                }
-              }
-          }
-        );
-
-      } catch (e) {
-
-        failed(e);
-
+  let pageSize = 20;
+  const run = async (pageNumber = 0) => {
+    loading();
+    try {
+      const keyword = encodeURIComponent($('#q').value.trim());
+      const result = await api(
+        'GET',
+        `/api/customers/search?keyword=${keyword}&page=${pageNumber}&size=${pageSize}`
+      );
+      if (!Array.isArray(result?.content)) {
+        throw new Error('Unexpected paginated response from the customers API.');
       }
-    };
-
+      const rows = result.content;
+      body(
+        table(customerCols.slice(0, 8), rows, (c, i) =>
+          act('edit', i, 'Edit') +
+          act('account', i, 'New account') +
+          act('delete', i, 'Delete', 'danger')
+        ) + paginationMarkup(result, pageSize)
+      );
+      bindActions(rows, {
+        edit: c => customerForm(c, () => run()),
+        account: c => accountForm(null, c.customerCode, () => showView('accounts')),
+        delete: async c => {
+          const confirmed = window.confirm(
+            `Deactivate customer ${c.name} (${c.customerCode})?\n\n` +
+            'The customer will be removed from the active customer list. ' +
+            'All linked accounts and transactions will be marked INACTIVE. ' +
+            'Account balances and historical financial records will be preserved.'
+          );
+          if (!confirmed) return;
+          try {
+            await api('DELETE', `/api/customers/${c.id}`);
+            toast('Customer deactivated. Linked accounts and transactions are now inactive.');
+            await run();
+          } catch (e) {
+            toast(e.message);
+          }
+        }
+      });
+      bindPagination(result, pageSize, (nextPage, nextSize) => {
+        pageSize = nextSize;
+        run(nextPage);
+      });
+    } catch (e) {
+      failed(e);
+    }
+  };
 
   let debounce;
+  $('#q').oninput = () => {
+    clearTimeout(debounce);
+    debounce = setTimeout(() => run(0), 300);
+  };
 
-  $('#q').oninput =
-    () => {
-
-      clearTimeout(
-        debounce
-      );
-
-      debounce =
-        setTimeout(
-          run,
-          300
-        );
-    };
-
-
-  $('#add').onclick =
-    () =>
-      customerForm(
-        null,
-        run
-      );
-
+  $('#add').onclick = () => customerForm(null, () => run());
   run();
 }
-
 
 /*
  * The backend only exposes account lookup by ID
  * for agents, so this view is lookup-driven.
  */
 function agentAccounts() {
+
+  let pageSize = 20;
 
   setActions(
     `
@@ -2111,7 +2000,7 @@ function agentAccounts() {
       'Select one filter, enter or select its value, then click Find.';
   };
 
-  async function runSearch() {
+  async function runSearch(pageNumber = 0) {
     const selectedFilter = filter.value;
     const valueInput = $('#account-filter-value');
     const currentValue = valueInput?.value?.trim();
@@ -2152,15 +2041,18 @@ function agentAccounts() {
       const params = new URLSearchParams();
       params.set('filter', selectedFilter);
       params.set('value', currentValue);
+      params.set('page', String(pageNumber));
+      params.set('size', String(pageSize));
 
-      const rows = await api(
+      const result = await api(
         'GET',
         `/api/accounts/search?${params.toString()}`
       );
 
-      if (!Array.isArray(rows)) {
-        throw new Error('Unexpected response from the accounts search API.');
+      if (!Array.isArray(result?.content)) {
+        throw new Error('Unexpected paginated response from the accounts search API.');
       }
+      const rows = result.content;
 
       out.innerHTML = table(
         accountCols,
@@ -2169,7 +2061,7 @@ function agentAccounts() {
           act('edit', i, 'Edit') +
           act('deposit', i, 'Deposit') +
           act('history', i, 'History')
-      );
+      ) + paginationMarkup(result, pageSize);
 
       bindActions(rows, {
         edit: (a) =>
@@ -2193,6 +2085,11 @@ function agentAccounts() {
               accountNumber: a.accountNumber
             }
           )
+      });
+
+      bindPagination(result, pageSize, (nextPage, nextSize) => {
+        pageSize = nextSize;
+        runSearch(nextPage);
       });
     } catch (e) {
       out.innerHTML = `
@@ -2252,40 +2149,35 @@ function agentTransactions(
   );
 
 
-  async function load() {
+  let pageSize = 20;
 
-    const accountNumber =
-      $('#tx-acc').value.trim();
-
+  async function load(pageNumber = 0) {
+    const accountNumber = $('#tx-acc').value.trim();
     if (!accountNumber) {
       $('#tx-out').innerHTML =
         '<div class="card error">Enter an account number to load transaction history.</div>';
       return;
     }
 
-    $('#tx-out').innerHTML =
-      '<div class="empty">Loading…</div>';
-
+    $('#tx-out').innerHTML = '<div class="empty">Loading…</div>';
     try {
-
+      const result = await api(
+        'GET',
+        `/api/transactions/account-number/${encodeURIComponent(accountNumber)}?page=${pageNumber}&size=${pageSize}`
+      );
+      if (!Array.isArray(result?.content)) {
+        throw new Error('Unexpected paginated response from the transactions API.');
+      }
       $('#tx-out').innerHTML =
-        table(
-          txCols,
-
-          await api(
-            'GET',
-            `/api/transactions/account-number/${encodeURIComponent(accountNumber)}`
-          )
-        );
-
+        table(txCols, result.content) + paginationMarkup(result, pageSize);
+      bindPagination(result, pageSize, (nextPage, nextSize) => {
+        pageSize = nextSize;
+        load(nextPage);
+      });
     } catch (e) {
-
-      $('#tx-out').innerHTML =
-        `
-          <div class="card error">
-            ${esc(e.message)}
-          </div>
-        `;
+      $('#tx-out').innerHTML = `
+        <div class="card error">${esc(e.message)}</div>
+      `;
     }
   }
 

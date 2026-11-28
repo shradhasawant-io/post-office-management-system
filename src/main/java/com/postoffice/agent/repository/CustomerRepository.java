@@ -1,7 +1,10 @@
 package com.postoffice.agent.repository;
 
 import com.postoffice.agent.entity.Customer;
+import com.postoffice.agent.enums.CustomerStatus;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.Lock;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.Query;
@@ -30,11 +33,25 @@ public interface CustomerRepository extends JpaRepository<Customer, Long> {
 
 
     // Search only customers assigned to a specific agent.
-    @Query("""
+    @Query(value = """
         SELECT DISTINCT c
         FROM Customer c
         LEFT JOIN Account a ON a.customer = c
         WHERE c.agent.agentId = :agentId
+          AND c.customerStatus <> :deletedStatus
+          AND (
+                LOWER(c.name) LIKE LOWER(CONCAT('%', :keyword, '%'))
+                OR LOWER(c.email) LIKE LOWER(CONCAT('%', :keyword, '%'))
+                OR c.mobile LIKE CONCAT('%', :keyword, '%')
+                OR LOWER(a.accountNumber) LIKE LOWER(CONCAT('%', :keyword, '%'))
+          )
+        """,
+            countQuery = """
+        SELECT COUNT(DISTINCT c)
+        FROM Customer c
+        LEFT JOIN Account a ON a.customer = c
+        WHERE c.agent.agentId = :agentId
+          AND c.customerStatus <> :deletedStatus
           AND (
                 LOWER(c.name) LIKE LOWER(CONCAT('%', :keyword, '%'))
                 OR LOWER(c.email) LIKE LOWER(CONCAT('%', :keyword, '%'))
@@ -42,9 +59,11 @@ public interface CustomerRepository extends JpaRepository<Customer, Long> {
                 OR LOWER(a.accountNumber) LIKE LOWER(CONCAT('%', :keyword, '%'))
           )
         """)
-    List<Customer> searchCustomersByAgent(
+    Page<Customer> searchCustomersByAgent(
             @Param("keyword") String keyword,
-            @Param("agentId") Long agentId
+            @Param("agentId") Long agentId,
+            @Param("deletedStatus") CustomerStatus deletedStatus,
+            Pageable pageable
     );
 
 
@@ -82,7 +101,13 @@ public interface CustomerRepository extends JpaRepository<Customer, Long> {
             @Param("agentId") Long agentId
     );
 
-    // Get all customers belonging to a specific agent.
+    // Paginated active customer listings. DELETED records remain in history but are excluded from normal listings.
+    Page<Customer> findByCustomerStatusNot(CustomerStatus status, Pageable pageable);
+
+    Page<Customer> findByAgent_AgentIdAndCustomerStatusNot(
+            Long agentId, CustomerStatus status, Pageable pageable);
+
+    // Retained for internal workflows that genuinely require the complete collection.
     List<Customer> findAllByAgent_AgentId(Long agentId);
 
 

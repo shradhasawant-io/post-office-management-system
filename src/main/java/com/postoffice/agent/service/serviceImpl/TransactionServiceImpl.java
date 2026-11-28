@@ -16,12 +16,16 @@ import com.postoffice.agent.security.AuthenticatedAgentService;
 import com.postoffice.agent.service.TransactionService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.access.AccessDeniedException;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.HashMap;
+import java.util.Map;
 import java.time.LocalDate;
 
 @Slf4j
@@ -235,6 +239,39 @@ public class TransactionServiceImpl implements TransactionService {
         return response;
     }
 
+    private Page<TransactionResponse> toTransactionResponsePage(Page<Transaction> transactions) {
+        List<Long> transactionIds = transactions.getContent().stream()
+                .filter(t -> t.getTransactionType() == TransactionType.DEPOSIT)
+                .map(Transaction::getTransactionId)
+                .toList();
+
+        Map<Long, Long> installmentCounts = new HashMap<>();
+        if (!transactionIds.isEmpty()) {
+            transactionRepository.countInstallmentsByTransactionIds(
+                            transactionIds, TransactionType.DEPOSIT)
+                    .forEach(row -> installmentCounts.put(
+                            (Long) row[0], ((Number) row[1]).longValue()));
+        }
+
+        return transactions.map(transaction -> {
+            TransactionResponse response = TransactionMapper.toResponse(transaction);
+            if (transaction.getTransactionType() == TransactionType.DEPOSIT) {
+                response.setInstallmentCount(
+                        installmentCounts.getOrDefault(transaction.getTransactionId(), 0L));
+            } else {
+                response.setInstallmentCount(null);
+            }
+            return response;
+        });
+    }
+
+    private void validatePageable(Pageable pageable) {
+        if (pageable == null || pageable.getPageNumber() < 0
+                || pageable.getPageSize() < 1 || pageable.getPageSize() > 100) {
+            throw new BusinessException("Page must be non-negative and page size must be between 1 and 100");
+        }
+    }
+
     //Get Transaction By ID
     @Override
     @Transactional(readOnly = true)
@@ -266,55 +303,25 @@ public class TransactionServiceImpl implements TransactionService {
     // Get all transactions - ADMIN ACCESS
     @Override
     @Transactional(readOnly = true)
-    public List<TransactionResponse> getAllTransactions() {
-
-        List<Transaction> transactions = transactionRepository.findAll();
-
-        return transactions.stream()
-                .map(this::toResponseWithInstallmentCount)
-                .toList();
+    public Page<TransactionResponse> getAllTransactions(Pageable pageable) {
+        validatePageable(pageable);
+        return toTransactionResponsePage(transactionRepository.findAll(pageable));
     }
 
-    //Get Transaction For Account
+    // Get transaction history for an account, preserving ownership validation.
     @Override
-    public List<TransactionResponse> getTransactionsByAccountId(Long accountId) {
-        Long authenticatedAgentId =
-                authenticatedAgentService.getAuthenticatedAgentId();
+    @Transactional(readOnly = true)
+    public Page<TransactionResponse> getTransactionsByAccountId(Long accountId, Pageable pageable) {
+        validatePageable(pageable);
+        Long authenticatedAgentId = authenticatedAgentService.getAuthenticatedAgentId();
 
-        log.info(
-                "Agent {} requesting transaction history for Account {}",
-                authenticatedAgentId,
-                accountId
-        );
-
-        // 1. Find Account
-        Optional<Account> accountOptional =
-                accountRepository.findById(accountId);
-
-        if (accountOptional.isEmpty()) {
-            log.warn("Account {} not found", accountId);
-
-            throw new ResourceNotFoundException("Account not found with id: " + accountId);
-        }
-
-        Account account = accountOptional.get();
-
-        // 2. Ownership Check
+        Account account = accountRepository.findById(accountId)
+                .orElseThrow(() -> new ResourceNotFoundException("Account not found with id: " + accountId));
         validateAccountOwnership(account, authenticatedAgentId);
 
-        // 3. Fetch only this account's transactions in sequence order.
-        List<Transaction> transactions =
-                transactionRepository
-                        .findByTransactionAccountId_AccountIdAndTransactionAccountId_AccountStatusOrderByTransactionIdAsc(
-                                accountId,
-                                AccountStatus.ACTIVE
-                        );
-        List<TransactionResponse> responses = transactions.stream()
-                .map(this::toResponseWithInstallmentCount)
-                .toList();
-
-        log.info("Returning {} transactions for Account {} to Agent {}", responses.size(), accountId, authenticatedAgentId);
-        return responses;
+        return toTransactionResponsePage(
+                transactionRepository.findByTransactionAccountId_AccountId(
+                        accountId, pageable));
     }
 
 
@@ -322,7 +329,9 @@ public class TransactionServiceImpl implements TransactionService {
     // The account lookup is scoped to the authenticated agent to prevent cross-agent access.
     @Override
     @Transactional(readOnly = true)
-    public List<TransactionResponse> getTransactionsByAccountNumber(String accountNumber) {
+    public Page<TransactionResponse> getTransactionsByAccountNumber(
+            String accountNumber, Pageable pageable) {
+        validatePageable(pageable);
         if (accountNumber == null || accountNumber.isBlank()) {
             throw new BusinessException("Account number is required");
         }
@@ -339,18 +348,13 @@ public class TransactionServiceImpl implements TransactionService {
                         "Account not found for the provided account number"
                 ));
 
-        List<Transaction> transactions = transactionRepository
-                .findByTransactionAccountId_AccountIdAndTransactionAccountId_AccountStatusOrderByTransactionIdAsc(
-                        account.getAccountId(),
-                        AccountStatus.ACTIVE
-                );
-        List<TransactionResponse> responses = transactions.stream()
-                .map(this::toResponseWithInstallmentCount)
-                .toList();
+        Page<TransactionResponse> responses = toTransactionResponsePage(
+                transactionRepository.findByTransactionAccountId_AccountId(
+                        account.getAccountId(), pageable));
 
         log.info(
                 "Returning {} transactions for Account Number {} to Agent {}",
-                responses.size(),
+                responses.getNumberOfElements(),
                 normalizedAccountNumber,
                 authenticatedAgentId
         );
@@ -360,15 +364,11 @@ public class TransactionServiceImpl implements TransactionService {
     // Admin Access
     @Override
     @Transactional(readOnly = true)
-    public List<TransactionResponse> getTransactionsByAgentId(Long agentId) {
-
-        List<Transaction> transactions =
-                transactionRepository
-                        .findByTransactionAccountId_Customer_Agent_AgentId(agentId);
-
-        return transactions.stream()
-                .map(this::toResponseWithInstallmentCount)
-                .toList();
+    public Page<TransactionResponse> getTransactionsByAgentId(Long agentId, Pageable pageable) {
+        validatePageable(pageable);
+        return toTransactionResponsePage(
+                transactionRepository.findByTransactionAccountId_Customer_Agent_AgentId(
+                        agentId, pageable));
     }
 
 

@@ -3,6 +3,9 @@ package com.postoffice.agent.service;
 import com.postoffice.agent.dto.transaction.TransactionRequest;
 import com.postoffice.agent.dto.transaction.TransactionResponse;
 
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+
 import java.util.List;
 
 public interface TransactionService {
@@ -11,11 +14,11 @@ public interface TransactionService {
 
     TransactionResponse getTransactionById(Long transactionId);
 
-    List<TransactionResponse> getAllTransactions();
+    Page<TransactionResponse> getAllTransactions(Pageable pageable);
 
-    List<TransactionResponse> getTransactionsByAccountId(Long accountId);
+    Page<TransactionResponse> getTransactionsByAccountId(Long accountId, Pageable pageable);
 
-    List<TransactionResponse> getTransactionsByAccountNumber(String accountNumber);
+    Page<TransactionResponse> getTransactionsByAccountNumber(String accountNumber, Pageable pageable);
 
-    List<TransactionResponse> getTransactionsByAgentId(Long agentId);
+    Page<TransactionResponse> getTransactionsByAgentId(Long agentId, Pageable pageable);
 }

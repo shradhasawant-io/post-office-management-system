@@ -2,6 +2,8 @@ package com.postoffice.agent.repository;
 
 import com.postoffice.agent.entity.Account;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
@@ -61,6 +63,8 @@ public interface AccountRepository extends JpaRepository<Account, Long>, JpaSpec
     Optional<Account> findByIdForUpdate(@Param("accountId") Long accountId);
 
     List<Account> findByCustomer_Agent_AgentId(Long agentId);
+
+    Page<Account> findByCustomer_Agent_AgentId(Long agentId, Pageable pageable);
 
     List<Account> findByCustomer_CustomerId(Long customerId);
 

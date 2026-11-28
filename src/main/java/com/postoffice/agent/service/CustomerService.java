@@ -3,6 +3,9 @@ package com.postoffice.agent.service;
 import com.postoffice.agent.dto.customer.CustomerRequest;
 import com.postoffice.agent.dto.customer.CustomerResponse;
 
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+
 import java.util.List;
 
 public interface CustomerService {
@@ -11,14 +14,14 @@ public interface CustomerService {
 
     CustomerResponse getCustomerById(Long customerId);
 
-    List<CustomerResponse> getAllCustomers();
+    Page<CustomerResponse> getAllCustomers(Pageable pageable);
 
     CustomerResponse updateCustomer(Long customerId, CustomerRequest request);
 
     void deleteCustomer(Long customerId);
 
-    List<CustomerResponse> searchCustomers(String keyword);
+    Page<CustomerResponse> searchCustomers(String keyword, Pageable pageable);
 
-    List<CustomerResponse> getCustomersByAgentId(Long agentId);
+    Page<CustomerResponse> getCustomersByAgentId(Long agentId, Pageable pageable);
 
 }

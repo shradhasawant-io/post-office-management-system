@@ -8,6 +8,11 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
+
 import java.util.List;
 
 @RestController
@@ -30,8 +35,10 @@ public class CustomerController {
     // GET ALL CUSTOMERS
     @GetMapping
     @PreAuthorize("hasRole('ADMIN')")
-    public List<CustomerResponse> getAllCustomers() {
-        return customerService.getAllCustomers();
+    public Page<CustomerResponse> getAllCustomers(
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size) {
+        return customerService.getAllCustomers(createPageable(page, size, "customerId"));
     }
 
     // GET CUSTOMERS BY AGENT ID
@@ -60,17 +67,33 @@ public class CustomerController {
     // SEARCH CUSTOMERS
     @GetMapping("/search")
     @PreAuthorize("hasRole('AGENT')")
-    public List<CustomerResponse> searchCustomers(@RequestParam String keyword) {
-        return customerService.searchCustomers(keyword);
+    public Page<CustomerResponse> searchCustomers(
+            @RequestParam(defaultValue = "") String keyword,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size) {
+        return customerService.searchCustomers(keyword,
+                createPageable(page, size, "customerId"));
     }
 
 
     // GET AGENT'S CUSTOMERS BY ADMIN
     @GetMapping("/agents/{agentId}")
     @PreAuthorize("hasRole('ADMIN')")
-    public ResponseEntity<List<CustomerResponse>> getCustomersByAgent(@PathVariable Long agentId) {
-        System.out.println("getCustomersByAgent " + agentId);
-        List<CustomerResponse> customersByAgentId = customerService.getCustomersByAgentId(agentId);
-        return ResponseEntity.ok(customersByAgentId);
+    public Page<CustomerResponse> getCustomersByAgent(
+            @PathVariable Long agentId,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size) {
+        return customerService.getCustomersByAgentId(
+                agentId, createPageable(page, size, "customerId"));
+    }
+
+    private Pageable createPageable(int page, int size, String sortProperty) {
+        if (page < 0) {
+            throw new IllegalArgumentException("Page number must be zero or greater");
+        }
+        if (size < 1 || size > 100) {
+            throw new IllegalArgumentException("Page size must be between 1 and 100");
+        }
+        return PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, sortProperty));
     }
 }

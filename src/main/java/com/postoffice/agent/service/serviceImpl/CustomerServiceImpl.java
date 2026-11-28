@@ -18,6 +18,8 @@ import com.postoffice.agent.repository.TransactionRepository;
 import com.postoffice.agent.security.AuthenticatedAgentService;
 import com.postoffice.agent.service.CustomerService;
 import org.springframework.security.access.AccessDeniedException;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -112,34 +114,22 @@ public class CustomerServiceImpl implements CustomerService {
     }
 
     @Override
-    public List<CustomerResponse> getAllCustomers() {
-
-        List<Customer> customers = customerRepository.findAll().stream()
-                .filter(customer -> customer.getCustomerStatus() != CustomerStatus.DELETED)
-                .toList();
-
-        List<CustomerResponse> responses = new ArrayList<>();
-
-        for (Customer customer : customers) {
-            CustomerResponse response = CustomerMapper.toResponse(customer);
-
-            responses.add(response);
-        }
-
-        return responses;
+    @Transactional(readOnly = true)
+    public Page<CustomerResponse> getAllCustomers(Pageable pageable) {
+        validatePageable(pageable);
+        return customerRepository
+                .findByCustomerStatusNot(CustomerStatus.DELETED, pageable)
+                .map(CustomerMapper::toResponse);
     }
 
-
     @Override
-    public List<CustomerResponse> getCustomersByAgentId(Long agentId) {
-
-        List<Customer> customers = customerRepository.findAllByAgent_AgentId(agentId).stream()
-                .filter(customer -> customer.getCustomerStatus() != CustomerStatus.DELETED)
-                .toList();
-
-        return customers.stream()
-                .map(CustomerMapper::toResponse)
-                .toList();
+    @Transactional(readOnly = true)
+    public Page<CustomerResponse> getCustomersByAgentId(Long agentId, Pageable pageable) {
+        validatePageable(pageable);
+        return customerRepository
+                .findByAgent_AgentIdAndCustomerStatusNot(
+                        agentId, CustomerStatus.DELETED, pageable)
+                .map(CustomerMapper::toResponse);
     }
 
     @Override
@@ -189,18 +179,22 @@ public class CustomerServiceImpl implements CustomerService {
     // SEARCH CUSTOMERS
     @Override
     @Transactional(readOnly = true)
-    public List<CustomerResponse> searchCustomers(String keyword) {
-
+    public Page<CustomerResponse> searchCustomers(String keyword, Pageable pageable) {
+        validatePageable(pageable);
         Long agentId = authenticatedAgentService.getAuthenticatedAgentId();
+        String normalizedKeyword = keyword == null ? "" : keyword.trim();
 
-        List<Customer> customers = customerRepository.searchCustomersByAgent(keyword, agentId)
-                .stream()
-                .filter(customer -> customer.getCustomerStatus() != CustomerStatus.DELETED)
-                .toList();
+        return customerRepository.searchCustomersByAgent(
+                        normalizedKeyword, agentId, CustomerStatus.DELETED, pageable)
+                .map(CustomerMapper::toResponse);
+    }
 
-        return customers.stream()
-                .map(CustomerMapper::toResponse)
-                .toList();
+
+    private void validatePageable(Pageable pageable) {
+        if (pageable == null || pageable.getPageNumber() < 0
+                || pageable.getPageSize() < 1 || pageable.getPageSize() > 100) {
+            throw new BusinessException("Page must be non-negative and page size must be between 1 and 100");
+        }
     }
 
     /**

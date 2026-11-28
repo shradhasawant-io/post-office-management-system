@@ -25,12 +25,16 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.data.jpa.domain.Specification;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import jakarta.persistence.criteria.Join;
 import jakarta.persistence.criteria.JoinType;
 import java.time.LocalDate;
 import java.math.BigDecimal;
 
 import java.util.List;
+import java.util.Map;
+import java.util.HashMap;
 import java.util.Locale;
 import java.util.UUID;
 import jakarta.persistence.criteria.Predicate;
@@ -223,6 +227,34 @@ public class AccountServiceImpl implements AccountService {
         return response;
     }
 
+    private Page<AccountResponse> toAccountResponsePage(Page<Account> accounts) {
+        List<Long> accountIds = accounts.getContent().stream()
+                .map(Account::getAccountId)
+                .toList();
+
+        Map<Long, Long> installmentCounts = new HashMap<>();
+        if (!accountIds.isEmpty()) {
+            transactionRepository.countInstallmentsByAccountIds(
+                            accountIds, TransactionType.DEPOSIT)
+                    .forEach(row -> installmentCounts.put(
+                            (Long) row[0], ((Number) row[1]).longValue()));
+        }
+
+        return accounts.map(account -> {
+            AccountResponse response = AccountMapper.toResponse(account);
+            response.setInstallmentCount(
+                    installmentCounts.getOrDefault(account.getAccountId(), 0L));
+            return response;
+        });
+    }
+
+    private void validatePageable(Pageable pageable) {
+        if (pageable == null || pageable.getPageNumber() < 0
+                || pageable.getPageSize() < 1 || pageable.getPageSize() > 100) {
+            throw new BusinessException("Page must be non-negative and page size must be between 1 and 100");
+        }
+    }
+
     private String generateAccountNumber(Long accountId) {
         String candidate = "ACC" + String.format(Locale.ROOT, "%010d", accountId);
 
@@ -257,30 +289,21 @@ public class AccountServiceImpl implements AccountService {
         return toAccountResponseWithInstallmentCount(account);
     }
 
-    // Get All Accounts For Authenticated Agent
-
+    // Get all accounts (admin listing), using database-level pagination.
     @Override
     @Transactional(readOnly = true)
-    public List<AccountResponse> getAllAccounts() {
-
-        List<Account> accounts = accountRepository.findAll();
-
-        return accounts.stream()
-                .map(this::toAccountResponseWithInstallmentCount)
-                .toList();
+    public Page<AccountResponse> getAllAccounts(Pageable pageable) {
+        validatePageable(pageable);
+        return toAccountResponsePage(accountRepository.findAll(pageable));
     }
 
-
-    // Get Accounts By Agent ID
+    // Get accounts by agent ID (admin listing), using database-level pagination.
     @Override
     @Transactional(readOnly = true)
-    public List<AccountResponse> getAccountsByAgentId(Long agentId) {
-
-        List<Account> accounts = accountRepository.findByCustomer_Agent_AgentId(agentId);
-
-        return accounts.stream()
-                .map(this::toAccountResponseWithInstallmentCount)
-                .toList();
+    public Page<AccountResponse> getAccountsByAgentId(Long agentId, Pageable pageable) {
+        validatePageable(pageable);
+        return toAccountResponsePage(
+                accountRepository.findByCustomer_Agent_AgentId(agentId, pageable));
     }
 
     // Update Account
@@ -393,9 +416,12 @@ public class AccountServiceImpl implements AccountService {
     // Search Account
     @Override
     @Transactional(readOnly = true)
-    public List<AccountResponse> searchAccounts(
+    public Page<AccountResponse> searchAccounts(
             String filter,
-            String value) {
+            String value,
+            Pageable pageable) {
+
+        validatePageable(pageable);
 
         Long authenticatedAgentId =
                 authenticatedAgentService.getAuthenticatedAgentId();
@@ -634,11 +660,8 @@ public class AccountServiceImpl implements AccountService {
                     );
                 };
 
-        return accountRepository
-                .findAll(specification)
-                .stream()
-                .map(this::toAccountResponseWithInstallmentCount)
-                .toList();
+        return toAccountResponsePage(
+                accountRepository.findAll(specification, pageable));
     }
 
 

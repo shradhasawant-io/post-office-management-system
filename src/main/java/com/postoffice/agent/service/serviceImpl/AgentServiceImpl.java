@@ -134,6 +134,7 @@ public class AgentServiceImpl implements AgentService {
 
     // GET MY AGENTS
     @Override
+    @Transactional(readOnly = true)
     public List<AgentResponse> getAgentsByAdmin() {
         Long authenticatedAdminId = authenticatedAdminService.getAuthenticatedAdminId();
 

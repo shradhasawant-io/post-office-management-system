@@ -9,6 +9,11 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
+
 import java.util.List;
 
 @RestController
@@ -39,8 +44,10 @@ public class AccountController {
     // GET ALL ACCOUNTS
     @GetMapping
     @PreAuthorize("hasRole('ADMIN')")
-    public List<AccountResponse> getAllAccounts() {
-        return accountService.getAllAccounts();
+    public Page<AccountResponse> getAllAccounts(
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size) {
+        return accountService.getAllAccounts(createPageable(page, size, "accountId"));
     }
 
 
@@ -54,14 +61,33 @@ public class AccountController {
     // GET ACCOUNTS BY AGENT
     @GetMapping("/agents/{agentId}")
     @PreAuthorize("hasRole('ADMIN')")
-    public ResponseEntity<List<AccountResponse>> getAccountsByAgent(@PathVariable Long agentId) {
-        return ResponseEntity.ok(accountService.getAccountsByAgentId(agentId));
+    public Page<AccountResponse> getAccountsByAgent(
+            @PathVariable Long agentId,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size) {
+        return accountService.getAccountsByAgentId(
+                agentId, createPageable(page, size, "accountId"));
     }
 
     // Search Accounts
     @GetMapping("/search")
     @PreAuthorize("hasRole('AGENT')")
-    public List<AccountResponse> searchAccounts(@RequestParam String filter, @RequestParam String value) {
-        return accountService.searchAccounts(filter, value);
+    public Page<AccountResponse> searchAccounts(
+            @RequestParam String filter,
+            @RequestParam String value,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size) {
+        return accountService.searchAccounts(filter, value,
+                createPageable(page, size, "accountId"));
+    }
+
+    private Pageable createPageable(int page, int size, String sortProperty) {
+        if (page < 0) {
+            throw new IllegalArgumentException("Page number must be zero or greater");
+        }
+        if (size < 1 || size > 100) {
+            throw new IllegalArgumentException("Page size must be between 1 and 100");
+        }
+        return PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, sortProperty));
     }
 }
