@@ -79,6 +79,10 @@ public class AccountServiceImpl implements AccountService {
         if (request.getStartDate() == null) {
             throw new BusinessException("Account start date is required");
         }
+        if (request.getEndDate() != null
+                && !request.getEndDate().isAfter(request.getStartDate())) {
+            throw new BusinessException("Account end date must be after start date");
+        }
 
         String creationKey = normalizeCreationIdempotencyKey(request.getIdempotencyKey());
         PaymentMode openingPaymentMode = request.getPaymentMode() == null

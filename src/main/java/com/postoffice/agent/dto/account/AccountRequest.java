@@ -15,6 +15,7 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.time.LocalDate;
 
 @Getter
@@ -52,6 +53,12 @@ public class AccountRequest {
     @NotNull(message = "Account start date is required")
     private LocalDate startDate;
 
+    @NotNull(message = "Account end date must be after start date")
+    private  LocalDate endDate;
+
     // Optional on update for backward compatibility with existing API clients.
     private AccountStatus accountStatus;
+
+
+
 }
