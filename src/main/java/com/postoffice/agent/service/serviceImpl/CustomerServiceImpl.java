@@ -95,15 +95,16 @@ public class CustomerServiceImpl implements CustomerService {
     @Transactional(readOnly = true)
     public CustomerResponse getCustomerById(Long customerId) {
 
-        Long agentId =
-                authenticatedAgentService.getAuthenticatedAgentId();
+        Long agentId = authenticatedAgentService.getAuthenticatedAgentId();
 
-        Customer customer =
-                customerRepository
-                        .findByCustomerIdAndAgent_AgentId(customerId, agentId)
-                        .orElseThrow(() ->
-                                new AccessDeniedException("Customer does not belong to the authenticated agent"));
+        // Change AccessDeniedException to ResourceNotFoundException
+        Customer customer = customerRepository
+                .findByCustomerIdAndAgent_AgentId(customerId, agentId)
+                .orElseThrow(() ->
+                        new ResourceNotFoundException("Customer not found")
+                );
 
+        // Kept your check for soft-deleted customers (also 404)
         if (customer.getCustomerStatus() == CustomerStatus.DELETED) {
             throw new ResourceNotFoundException("Customer not found");
         }
