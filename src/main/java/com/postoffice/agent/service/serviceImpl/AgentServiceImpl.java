@@ -32,19 +32,22 @@ public class AgentServiceImpl implements AgentService {
     private final PasswordEncoder passwordEncoder;
     private final AuthenticatedAdminService authenticatedAdminService;
     private final UsernameUniquenessService usernameUniquenessService;
+    private final RefreshTokenService refreshTokenService;
 
     public AgentServiceImpl(
             AgentRepository agentRepository,
             AdminRepository adminRepository,
             PasswordEncoder passwordEncoder,
             AuthenticatedAdminService authenticatedAdminService,
-            UsernameUniquenessService usernameUniquenessService) {
+            UsernameUniquenessService usernameUniquenessService,
+            RefreshTokenService refreshTokenService) {
 
         this.agentRepository = agentRepository;
         this.adminRepository = adminRepository;
         this.passwordEncoder = passwordEncoder;
         this.authenticatedAdminService = authenticatedAdminService;
         this.usernameUniquenessService = usernameUniquenessService;
+        this.refreshTokenService = refreshTokenService;
     }
 
 
@@ -175,6 +178,9 @@ public class AgentServiceImpl implements AgentService {
             throw new BusinessException("Cannot update an inactive agent");
         }
 
+        String originalUsername = agent.getAgentUsername();
+        boolean credentialsChanged = false;
+
         // 4. Check username uniqueness across both tables, excluding this Agent.
         if (request.getAgentUsername() != null
                 && !request.getAgentUsername().isBlank()
@@ -184,6 +190,7 @@ public class AgentServiceImpl implements AgentService {
                     request.getAgentUsername(), agentId);
 
             agent.setAgentUsername(request.getAgentUsername());
+            credentialsChanged = true;
         }
 
         // 6. Update name and recovery email
@@ -195,6 +202,7 @@ public class AgentServiceImpl implements AgentService {
         // 7. Update password only if a new password is provided
         if (request.getPassword() != null && !request.getPassword().isBlank()) {
             agent.setPassword(passwordEncoder.encode(request.getPassword()));
+            credentialsChanged = true;
         }
 
         // 8. Update timestamp
@@ -202,6 +210,10 @@ public class AgentServiceImpl implements AgentService {
 
         // 9. Save updated Agent
         Agent updatedAgent = agentRepository.save(agent);
+
+        if (credentialsChanged) {
+            refreshTokenService.revokeAll(originalUsername);
+        }
 
         log.info("Agent {} successfully updated by Admin {}", agentId, authenticatedAdminId);
 
@@ -237,6 +249,7 @@ public class AgentServiceImpl implements AgentService {
 
         // Change status
         agent.setAgentStatus(AgentStatus.INACTIVE);
+        refreshTokenService.revokeAll(agent.getAgentUsername());
 
         // Update timestamp
         agent.setUpdatedAt(LocalDateTime.now());

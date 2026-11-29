@@ -26,16 +26,19 @@ public class AdminServiceImpl implements AdminService {
     private final PasswordEncoder passwordEncoder;
     private final UsernameUniquenessService usernameUniquenessService;
     private final AuthenticatedAdminService authenticatedAdminService;
+    private final RefreshTokenService refreshTokenService;
 
     public AdminServiceImpl(
             AdminRepository adminRepository,
             PasswordEncoder passwordEncoder,
             UsernameUniquenessService usernameUniquenessService,
-            AuthenticatedAdminService authenticatedAdminService) {
+            AuthenticatedAdminService authenticatedAdminService,
+            RefreshTokenService refreshTokenService) {
         this.adminRepository = adminRepository;
         this.passwordEncoder = passwordEncoder;
         this.usernameUniquenessService = usernameUniquenessService;
         this.authenticatedAdminService = authenticatedAdminService;
+        this.refreshTokenService = refreshTokenService;
     }
 
     @Override
@@ -112,6 +115,9 @@ public class AdminServiceImpl implements AdminService {
                     return new RuntimeException("Admin not found with id: " + adminId);
                 });
 
+        String originalUsername = existingAdmin.getUsername();
+        boolean credentialsChanged = false;
+
         // Update admin username
         if (request.getUsername() != null
                 && !request.getUsername().isBlank()
@@ -121,6 +127,7 @@ public class AdminServiceImpl implements AdminService {
                     request.getUsername(), adminId);
 
             existingAdmin.setUsername(request.getUsername());
+            credentialsChanged = true;
         }
 
         // Update recovery email when supplied. Existing accounts may initially have no email.
@@ -136,13 +143,17 @@ public class AdminServiceImpl implements AdminService {
 
         //Password is optional during update.If no password is supplied, keep the existing BCrypt hash unchanged
         if (request.getPassword() != null && !request.getPassword().isBlank()) {
-            existingAdmin.setPassword(passwordEncoder.encode(request.getPassword())
-            );
+            existingAdmin.setPassword(passwordEncoder.encode(request.getPassword()));
+            credentialsChanged = true;
 
             log.info("Password updated for admin ID: {}", adminId);
         }
 
         Admin updatedAdmin = adminRepository.save(existingAdmin);
+
+        if (credentialsChanged) {
+            refreshTokenService.revokeAll(originalUsername);
+        }
 
         log.info("Admin updated successfully. Admin ID: {}", adminId);
 
@@ -187,6 +198,7 @@ public class AdminServiceImpl implements AdminService {
         }
 
         admin.setAdminStatus(AdminStatus.INACTIVE);
+        refreshTokenService.revokeAll(admin.getUsername());
         Admin deactivatedAdmin = adminRepository.save(admin);
 
         log.info(

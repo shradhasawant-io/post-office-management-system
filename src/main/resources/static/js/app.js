@@ -2,11 +2,10 @@
  * Post Office Agent Management – single-page frontend (no build step).
  *
  * Design notes
- * - The backend authenticates every request with HTTP Basic and exposes no
- *   login/token endpoint. We therefore keep the encoded credentials in
- *   sessionStorage (cleared when the tab closes) and attach them per request.
- * - /api/auth/verify-role is used at login to authenticate the HTTP Basic
- *   credentials and return the authenticated user's actual role.
+ * - Login uses the backend JWT endpoint. Access tokens stay in memory;
+ *   refresh tokens are stored by the backend in an HttpOnly cookie.
+ * - The backend returns the actual role after authenticating against the
+ *   existing Admin and Agent tables.
  * - Views are declared per role in VIEWS; the router only knows how to mount
  *   one. Adding a screen means adding an entry, not touching navigation code.
  * - All server-supplied text goes through esc() before reaching innerHTML.
@@ -63,18 +62,6 @@ const badge = (v) =>
   `<span class="badge ${esc(v)}">${esc(v ?? '—')}</span>`;
 
 
-/*
- * UTF-8 safe Basic token.
- * Plain btoa() throws on non-Latin1 characters.
- */
-const basicToken = (u, p) =>
-  btoa(
-    unescape(
-      encodeURIComponent(`${u}:${p}`)
-    )
-  );
-
-
 let toastTimer;
 
 function toast(msg) {
@@ -95,50 +82,55 @@ function toast(msg) {
 
 /* -------------------------------------------------------------------- api */
 
-class ApiError extends Error {}
-
-
-async function api(
-  method,
-  path,
-  body,
-  authOverride
-) {
-
-  const headers = {
-    Authorization:
-      'Basic ' +
-      (authOverride ?? state.auth)
-  };
-
-  if (body !== undefined) {
-    headers['Content-Type'] =
-      'application/json';
+class ApiError extends Error {
+  constructor(message, status = null) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
   }
+}
 
-  const res = await fetch(
-    path,
-    {
-      method,
-      headers,
-      body:
-        body === undefined
-          ? undefined
-          : JSON.stringify(body)
-    }
-  );
+// A single refresh operation is shared by concurrent requests. Refresh tokens
+// rotate on every use, so parallel refresh calls can otherwise invalidate the
+// newly issued cookie by presenting the same previous token more than once.
+let refreshInProgress = null;
 
-  if (
-    res.status === 204 ||
-    res.headers.get('content-length') === '0'
-  ) {
+// This stores only a non-secret hint that this browser previously completed
+// login. The refresh token itself remains exclusively in the HttpOnly cookie.
+// It prevents an unnecessary refresh request (and expected 401) on a fresh visit.
+const AUTH_SESSION_MARKER = 'postOfficeJwtSession';
+
+function hasPreviousAuthSession() {
+  try {
+    return localStorage.getItem(AUTH_SESSION_MARKER) === 'true';
+  } catch (_) {
+    return false;
+  }
+}
+
+function markAuthSession() {
+  try {
+    localStorage.setItem(AUTH_SESSION_MARKER, 'true');
+  } catch (_) {
+    // Authentication still works when browser storage is unavailable.
+  }
+}
+
+function clearAuthSessionMarker() {
+  try {
+    localStorage.removeItem(AUTH_SESSION_MARKER);
+  } catch (_) {
+    // Nothing else is required when browser storage is unavailable.
+  }
+}
+
+async function readApiResponse(response) {
+  if (response.status === 204 || response.headers.get('content-length') === '0') {
     return null;
   }
 
-  const responseText = await res.text();
-  const isJson =
-    (res.headers.get('content-type') || '')
-      .includes('json');
+  const responseText = await response.text();
+  const isJson = (response.headers.get('content-type') || '').includes('json');
 
   let data = null;
   if (responseText) {
@@ -153,41 +145,97 @@ async function api(
     }
   }
 
-  if (!res.ok) {
-
-    /*
-     * A 401 during an active session means
-     * credentials were rejected/revoked or
-     * the account was deactivated.
-     */
-    if (
-      res.status === 401 &&
-      authOverride === undefined
-    ) {
-      logout();
+  if (!response.ok) {
+    let message = data?.message || `Request failed (${response.status})`;
+    if (data?.details && typeof data.details === 'object') {
+      message += ': ' + Object.values(data.details).join(', ');
     }
-
-    let msg =
-      data?.message ||
-      `Request failed (${res.status})`;
-
-    /*
-     * Bean-validation failures can contain
-     * per-field details.
-     */
-    if (
-      data?.details &&
-      typeof data.details === 'object'
-    ) {
-      msg +=
-        ': ' +
-        Object.values(data.details).join(', ');
-    }
-
-    throw new ApiError(msg);
+    throw new ApiError(message, response.status);
   }
 
   return data;
+}
+
+async function refreshAccessToken() {
+  if (refreshInProgress) {
+    return refreshInProgress;
+  }
+
+  refreshInProgress = (async () => {
+    const response = await fetch('/api/auth/refresh', {
+      method: 'POST',
+      credentials: 'same-origin'
+    });
+
+    const data = await readApiResponse(response);
+    const role = normalizeRole(data?.role);
+
+    if (!data?.accessToken || !role || !data?.username) {
+      throw new ApiError('Your session has expired. Please sign in again.', response.status);
+    }
+
+    state.auth = data.accessToken;
+    state.role = role;
+    state.username = data.username;
+    markAuthSession();
+
+    return data.accessToken;
+  })();
+
+  try {
+    return await refreshInProgress;
+  } finally {
+    refreshInProgress = null;
+  }
+}
+
+async function api(method, path, body) {
+  const sendRequest = () => {
+    const headers = {};
+
+    if (state.auth) {
+      headers.Authorization = `Bearer ${state.auth}`;
+    }
+
+    if (body !== undefined) {
+      headers['Content-Type'] = 'application/json';
+    }
+
+    return fetch(path, {
+      method,
+      headers,
+      credentials: 'same-origin',
+      body: body === undefined ? undefined : JSON.stringify(body)
+    });
+  };
+
+  let response = await sendRequest();
+
+  if (
+    response.status === 401 &&
+    state.auth &&
+    !path.startsWith('/api/auth/')
+  ) {
+    try {
+      await refreshAccessToken();
+      response = await sendRequest();
+
+      // Retry only once. A 403 is deliberately not treated as an expired
+      // session: it means the authenticated user lacks permission.
+      if (response.status === 401) {
+        clearLocalSession();
+        throw new ApiError('Your session has expired. Please sign in again.', 401);
+      }
+    } catch (error) {
+      clearLocalSession();
+      throw new ApiError(
+        error.message || 'Your session has expired. Please sign in again.',
+        error.status || 401
+      );
+    }
+  }
+
+  return readApiResponse(response);
 }
 
 
@@ -2963,9 +3011,7 @@ function agentReports() {
         buildReportUrl();
 
       /*
-       * This uses the existing api()
-       * function, so the current HTTP Basic
-       * credentials are automatically attached.
+       * The shared api() helper attaches the current Bearer access token.
        */
       const response =
         await api(
@@ -3527,287 +3573,99 @@ function mountApp() {
 
 /* ============================================================== AUTH == */
 
+function normalizeRole(value) {
+  if (typeof value !== 'string') return null;
 
-/*
- * Converts:
- *
- * ROLE_ADMIN -> ADMIN
- * ROLE_AGENT -> AGENT
- * ADMIN      -> ADMIN
- * AGENT      -> AGENT
- */
-function normalizeRole(
-  value
-) {
-
-  if (
-    typeof value !==
-    'string'
-  ) {
-    return null;
-  }
-
-  const role =
-    value
-      .replace(
-        /^ROLE_/i,
-        ''
-      )
-      .trim()
-      .toUpperCase();
-
-  return (
-    role === 'ADMIN' ||
-    role === 'AGENT'
-  )
-    ? role
-    : null;
+  const role = value.replace(/^ROLE_/i, '').trim().toUpperCase();
+  return role === 'ADMIN' || role === 'AGENT' ? role : null;
 }
 
+function clearLocalSession() {
+  clearAuthSessionMarker();
 
-/*
- * Authenticate using HTTP Basic.
- *
- * The backend determines the actual role
- * from Authentication#getAuthorities().
- *
- * Expected backend response:
- *
- * {
- *   "role": "ADMIN"
- * }
- *
- * OR:
- *
- * {
- *   "role": "AGENT"
- * }
- */
-async function authenticateUser(
-  username,
-  password
-) {
+  Object.assign(state, {
+    auth: null,
+    role: null,
+    username: null,
+    view: null
+  });
 
-  const token =
-    basicToken(
-      username,
-      password
-    );
-
-  const response =
-    await api(
-      'POST',
-      '/api/auth/verify-role',
-      undefined,
-      token
-    );
-
-
-  const role =
-    normalizeRole(
-
-      response?.role ??
-
-      response?.data?.role ??
-
-      (
-        typeof response ===
-        'string'
-          ? response
-          : null
-      )
-
-    );
-
-
-  if (!role) {
-
-    throw new ApiError(
-      'Login succeeded, but the server did not return a valid user role.'
-    );
-  }
-
-  return {
-    token,
-    role
-  };
-}
-
-
-function logout() {
-
-  sessionStorage.removeItem(
-    'session'
-  );
-
-  Object.assign(
-    state,
-    {
-      auth:
-        null,
-
-      role:
-        null,
-
-      username:
-        null,
-
-      view:
-        null
-    }
-  );
-
-  $('#app-view').hidden =
-    true;
-
-  $('#login-view').hidden =
-    false;
-
+  $('#app-view').hidden = true;
+  $('#login-view').hidden = false;
   closeModal();
 }
 
+async function logout() {
+  try {
+    await fetch('/api/auth/logout', {
+      method: 'POST',
+      credentials: 'same-origin'
+    });
+  } catch (_) {
+    // Clear the browser session even if the server cannot be reached.
+  } finally {
+    clearLocalSession();
+  }
+}
 
-$('#logout-btn').onclick =
-  logout;
+$('#logout-btn').onclick = logout;
 
 
 /* ------------------------------------------------------------
    LOGIN
    ------------------------------------------------------------ */
 
-$('#login-form').onsubmit =
-  async (e) => {
+$('#login-form').onsubmit = async (event) => {
+  event.preventDefault();
 
-    e.preventDefault();
+  const errorElement = $('#login-error');
+  errorElement.hidden = true;
 
-    const err =
-      $('#login-error');
+  const username = $('#login-user').value.trim();
+  const password = $('#login-pass').value;
 
-    err.hidden =
-      true;
+  if (!username || !password) {
+    errorElement.textContent = 'Username and password are required.';
+    errorElement.hidden = false;
+    return;
+  }
 
-    const username =
-      $('#login-user')
-        .value
-        .trim();
+  const loginButton = $('#login-form button[type="submit"]');
+  loginButton.disabled = true;
 
-    const password =
-      $('#login-pass')
-        .value;
+  try {
+    const response = await fetch('/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify({ username, password })
+    });
 
+    const user = await readApiResponse(response);
+    const role = normalizeRole(user?.role);
 
-    if (
-      !username ||
-      !password
-    ) {
-
-      err.textContent =
-        'Username and password are required.';
-
-      err.hidden =
-        false;
-
-      return;
+    if (!user?.accessToken || !role) {
+      throw new ApiError('The server did not return a valid access token and role.');
     }
 
+    Object.assign(state, {
+      auth: user.accessToken,
+      role,
+      username: user.username
+    });
+    markAuthSession();
 
-    const loginButton =
-      $(
-        '#login-form button[type="submit"]'
-      );
+    $('#login-pass').value = '';
+    mountApp();
 
-    loginButton.disabled =
-      true;
-
-
-    try {
-
-      /*
-       * Backend authenticates the
-       * Basic credentials and determines
-       * the actual role.
-       */
-      const user =
-        await authenticateUser(
-          username,
-          password
-        );
-
-
-      Object.assign(
-        state,
-        {
-          auth:
-            user.token,
-
-          role:
-            user.role,
-
-          username
-        }
-      );
-
-
-      sessionStorage.setItem(
-        'session',
-
-        JSON.stringify(
-          {
-            auth:
-              user.token,
-
-            role:
-              user.role,
-
-            username
-          }
-        )
-      );
-
-
-      $('#login-pass').value =
-        '';
-
-      mountApp();
-
-    } catch (ex) {
-
-      /*
-       * Do not keep credentials
-       * after failed login.
-       */
-      sessionStorage.removeItem(
-        'session'
-      );
-
-      Object.assign(
-        state,
-        {
-          auth:
-            null,
-
-          role:
-            null,
-
-          username:
-            null
-        }
-      );
-
-
-      err.textContent =
-        ex.message ||
-        'Login failed';
-
-      err.hidden =
-        false;
-
-    } finally {
-
-      loginButton.disabled =
-        false;
-    }
-  };
+  } catch (error) {
+    clearLocalSession();
+    errorElement.textContent = error.message || 'Login failed.';
+    errorElement.hidden = false;
+  } finally {
+    loginButton.disabled = false;
+  }
+};
 
 
 /* ------------------------------------------------------------
@@ -3827,65 +3685,20 @@ $('#forget-password').onclick = () => {
    RESTORE SESSION
    ------------------------------------------------------------ */
 
+// The refresh token is held only in an HttpOnly cookie. On a page reload,
+// ask the backend to rotate it and issue a fresh short-lived access token.
 (async () => {
-
-  try {
-
-    const s = JSON.parse(
-      sessionStorage.getItem('session') || 'null'
-    );
-
-    // Never trust the role stored in browser storage. It can be edited
-    // by the user, so ask Spring Security to verify the saved Basic
-    // credentials and return the authorities-derived role again.
-    if (!s?.auth || !s?.username) {
-      sessionStorage.removeItem('session');
-      return;
-    }
-
-    const response = await api(
-      'POST',
-      '/api/auth/verify-role',
-      undefined,
-      s.auth
-    );
-
-    const verifiedRole = normalizeRole(
-      response?.role ?? response?.data?.role ??
-      (typeof response === 'string' ? response : null)
-    );
-
-    if (!verifiedRole) {
-      throw new ApiError('The server did not return a valid user role.');
-    }
-
-    Object.assign(state, {
-      auth: s.auth,
-      role: verifiedRole,
-      username: s.username
-    });
-
-    // Replace any modified/stale role in sessionStorage with the
-    // role verified by the backend.
-    sessionStorage.setItem('session', JSON.stringify({
-      auth: s.auth,
-      role: verifiedRole,
-      username: s.username
-    }));
-
-    mountApp();
-
-  } catch {
-
-    // Invalid/revoked credentials or corrupt browser storage: return
-    // to the login screen instead of mounting a guessed dashboard.
-    sessionStorage.removeItem('session');
-    Object.assign(state, {
-      auth: null,
-      role: null,
-      username: null,
-      view: null
-    });
+  // A first-time visitor has no refresh cookie yet. Do not call the refresh
+  // endpoint until this browser has completed at least one successful login.
+  if (!hasPreviousAuthSession()) {
+    clearLocalSession();
+    return;
   }
 
+  try {
+    await refreshAccessToken();
+    mountApp();
+  } catch (_) {
+    clearLocalSession();
+  }
 })();

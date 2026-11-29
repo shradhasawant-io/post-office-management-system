@@ -7,6 +7,7 @@ import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
+import io.swagger.v3.oas.annotations.Operation;
 
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -32,9 +33,13 @@ public class CustomerController {
         return customerService.createCustomer(request);
     }
 
-    // GET ALL CUSTOMERS
+//    // ADMIN ONLY: retrieves customers across all agents. Agents must use /search.
+//    @Operation(
+//            summary = "Get all customers (Admin only)",
+//            description = "ADMIN only. AGENT users must use GET /api/customers/search to retrieve their own assigned customers."
+//    )
     @GetMapping
-    @PreAuthorize("hasRole('ADMIN')")
+    @PreAuthorize("hasRole('AGENT')")
     public Page<CustomerResponse> getAllCustomers(
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size) {
@@ -64,7 +69,11 @@ public class CustomerController {
         return ResponseEntity.noContent().build();
     }
 
-    // SEARCH CUSTOMERS
+    // AGENT ONLY: searches only customers assigned to the authenticated agent.
+    @Operation(
+            summary = "Search my customers (Agent only)",
+            description = "AGENT only. Results are restricted server-side to the authenticated agent. Use keyword (optional), page (default 0), and size (default 20)."
+    )
     @GetMapping("/search")
     @PreAuthorize("hasRole('AGENT')")
     public Page<CustomerResponse> searchCustomers(

@@ -46,6 +46,7 @@ public class PasswordResetServiceImpl implements PasswordResetService {
     private final AgentRepository agentRepository;
     private final PasswordResetTokenRepository tokenRepository;
     private final PasswordEncoder passwordEncoder;
+    private final RefreshTokenService refreshTokenService;
     private final JavaMailSender mailSender;
     private final SecureRandom secureRandom = new SecureRandom();
 
@@ -60,11 +61,13 @@ public class PasswordResetServiceImpl implements PasswordResetService {
             AgentRepository agentRepository,
             PasswordResetTokenRepository tokenRepository,
             PasswordEncoder passwordEncoder,
+            RefreshTokenService refreshTokenService,
             JavaMailSender mailSender) {
         this.adminRepository = adminRepository;
         this.agentRepository = agentRepository;
         this.tokenRepository = tokenRepository;
         this.passwordEncoder = passwordEncoder;
+        this.refreshTokenService = refreshTokenService;
         this.mailSender = mailSender;
     }
 
@@ -209,6 +212,9 @@ public class PasswordResetServiceImpl implements PasswordResetService {
                 .findByUsernameAndUserRoleAndUsedAtIsNull(token.getUsername(), token.getUserRole());
         otherTokens.forEach(other -> other.setUsedAt(now));
         tokenRepository.saveAll(otherTokens);
+
+        // A password reset invalidates all refresh tokens for this account.
+        refreshTokenService.revokeAll(token.getUsername());
     }
 
     private static String normalizeEmail(String email) {
