@@ -5,9 +5,7 @@ import com.postoffice.agent.dto.customer.CustomerResponse;
 import com.postoffice.agent.entity.Account;
 import com.postoffice.agent.entity.Agent;
 import com.postoffice.agent.entity.Customer;
-import com.postoffice.agent.enums.AccountStatus;
 import com.postoffice.agent.enums.CustomerStatus;
-import com.postoffice.agent.enums.TransactionStatus;
 import com.postoffice.agent.exception.BusinessException;
 import com.postoffice.agent.exception.ResourceNotFoundException;
 import com.postoffice.agent.mapper.CustomerMapper;
@@ -198,13 +196,10 @@ public class CustomerServiceImpl implements CustomerService {
     }
 
     /**
-     * Soft-deletes a customer while preserving account and transaction history.
-     * The customer is scoped to the authenticated agent; the caller cannot
-     * supply an agent ID. All linked accounts are made inactive in the same
-     * database transaction so no further deposits can be posted to them.
+     * Permanently deletes a customer and all account/transaction records
+     * belonging to that customer. The customer and account row locks serialize
+     * this operation with account creation and financial transactions.
      */
-    // Soft-deletes a customer while preserving account and transaction history.
-    // The customer is scoped to the authenticated agent; the caller cannot supply an agent ID. All linked accounts are made inactive in the same database transaction so no further deposits can be posted to them
     @Override
     @Transactional
     public void deleteCustomer(Long customerId) {
@@ -215,43 +210,34 @@ public class CustomerServiceImpl implements CustomerService {
 
         Long agentId = authenticatedAgentService.getAuthenticatedAgentId();
 
-        // Lock the customer first. Account creation uses the same lock, so a new account cannot be created while this customer is being deactivated.
+        // Ownership is enforced in the locking query itself.
         Customer customer = customerRepository
                 .findByCustomerIdAndAgentIdForUpdate(customerId, agentId)
                 .orElseThrow(() -> new ResourceNotFoundException("Customer not found"));
 
-        if (customer.getCustomerStatus() == CustomerStatus.DELETED) {
-            throw new ResourceNotFoundException("Customer not found");
-        }
-
-        // Lock account rows in a stable order. Deposits lock the same account
-        // rows before changing balances, so deletion waits for in-flight deposits.
+        // Lock all account rows in a stable order. Deposit/transaction
+        // operations use the same account locks before changing balances.
         List<Account> linkedAccounts =
                 accountRepository.findByCustomer_CustomerIdForUpdate(customerId);
 
-        for (Account account : linkedAccounts) {
-            account.setAccountStatus(AccountStatus.INACTIVE);
-        }
-        accountRepository.saveAll(linkedAccounts);
-
-        // Mark every transaction belonging to those accounts inactive, but
-        // retain transaction rows, amounts, balances and transaction numbers.
         if (!linkedAccounts.isEmpty()) {
             List<Long> accountIds = linkedAccounts.stream()
                     .map(Account::getAccountId)
                     .toList();
 
-            List<com.postoffice.agent.entity.Transaction> linkedTransactions =
-                    transactionRepository.findByTransactionAccountId_AccountIdIn(accountIds);
+            // 1. Delete transactions first because Transaction.account_id
+            // references Account.account_id.
+            transactionRepository.deleteByTransactionAccountId_AccountIdIn(accountIds);
 
-            for (com.postoffice.agent.entity.Transaction transaction : linkedTransactions) {
-                transaction.setTransactionStatus(TransactionStatus.INACTIVE);
-            }
-
-            transactionRepository.saveAll(linkedTransactions);
+            // 2. Delete accounts after their transactions have been removed.
+            accountRepository.deleteAll(linkedAccounts);
+            accountRepository.flush();
         }
 
-        customer.setCustomerStatus(CustomerStatus.DELETED);
-        customerRepository.save(customer);
+        // 3. Delete the customer after all Customer-referencing accounts
+        // have been physically removed.
+        customerRepository.delete(customer);
+        customerRepository.flush();
     }
+
 }

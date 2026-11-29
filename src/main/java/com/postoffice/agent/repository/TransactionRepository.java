@@ -4,6 +4,7 @@ import com.postoffice.agent.entity.Transaction;
 import com.postoffice.agent.enums.PaymentMode;
 import com.postoffice.agent.enums.TransactionType;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.Query;
@@ -172,9 +173,16 @@ public interface TransactionRepository extends JpaRepository<Transaction, Long> 
 
     List<Transaction> findByTransactionAccountId_AccountId(Long accountId);
 
-    // Loads historical transactions for all accounts being deactivated.
-    // Rows are updated in place; they are never deleted
-    List<Transaction> findByTransactionAccountId_AccountIdIn(List<Long> accountIds);
+    // Permanently removes transactions belonging to the supplied accounts.
+    // Called only from the transactional customer-deletion workflow.
+    @Modifying(flushAutomatically = true)
+    @Query("""
+        DELETE FROM Transaction t
+        WHERE t.transactionAccountId.accountId IN :accountIds
+        """)
+    int deleteByTransactionAccountId_AccountIdIn(
+            @Param("accountIds") List<Long> accountIds
+    );
 
     List<Transaction> findByTransactionAccountId_Customer_Agent_AgentId(Long agentId);
 }

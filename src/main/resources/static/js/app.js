@@ -18,6 +18,7 @@ const ENUMS = {
   gender: ['MALE', 'FEMALE'],
   accountType: ['DAILY_SAVING', 'MONTHLY_SAVING'],
   frequency: ['DAILY', 'MONTHLY'],
+  accountStatus: ['ACTIVE', 'INACTIVE'],
   paymentMode: ['CASH', 'UPI', 'BANK_TRANSFER'],
 };
 
@@ -134,14 +135,23 @@ async function api(
     return null;
   }
 
+  const responseText = await res.text();
   const isJson =
     (res.headers.get('content-type') || '')
       .includes('json');
 
-  const data =
-    isJson
-      ? await res.json()
-      : null;
+  let data = null;
+  if (responseText) {
+    if (isJson) {
+      try {
+        data = JSON.parse(responseText);
+      } catch (_) {
+        data = null;
+      }
+    } else {
+      data = { message: responseText };
+    }
+  }
 
   if (!res.ok) {
 
@@ -727,7 +737,14 @@ function accountForm(
         label: 'Start date',
         type: 'date',
         required: true
-      }
+      },
+
+      ...(existing ? [{
+        name: 'accountStatus',
+        label: 'Account status',
+        options: ENUMS.accountStatus,
+        required: true
+      }] : [])
     ],
 
     values:
@@ -1721,15 +1738,14 @@ async function agentCustomers() {
         account: c => accountForm(null, c.customerCode, () => showView('accounts')),
         delete: async c => {
           const confirmed = window.confirm(
-            `Deactivate customer ${c.name} (${c.customerCode})?\n\n` +
-            'The customer will be removed from the active customer list. ' +
-            'All linked accounts and transactions will be marked INACTIVE. ' +
-            'Account balances and historical financial records will be preserved.'
+            `Permanently delete customer ${c.name} (${c.customerCode})?\n\n` +
+            'This permanently deletes the customer, all linked accounts, and all associated transactions. ' +
+            'This action cannot be undone.'
           );
           if (!confirmed) return;
           try {
             await api('DELETE', `/api/customers/${c.id}`);
-            toast('Customer deactivated. Linked accounts and transactions are now inactive.');
+            toast('Customer and all linked accounts and transactions permanently deleted.');
             await run();
           } catch (e) {
             toast(e.message);
@@ -2194,8 +2210,9 @@ function agentTransactions(
       );
 
 
+  // Do not pass the click event as the page number.
   $('#tx-go').onclick =
-    load;
+    () => load(0);
 
 
   if (ctx.accountNumber) {
