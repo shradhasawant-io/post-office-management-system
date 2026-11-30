@@ -16,9 +16,17 @@ import java.util.Optional;
 
 public interface AccountRepository extends JpaRepository<Account, Long>, JpaSpecificationExecutor<Account> {
 
-    Optional<Account> findByAccountIdAndCustomer_Agent_AgentId(Long accountId, Long agentId);
+    @Query("""
+        SELECT a FROM Account a
+        JOIN a.customer c
+        WHERE a.accountId = :accountId AND c.agent.agentId = :agentId AND c.customerStatus <> 'DELETED'
+        """)
+    Optional<Account> findByAccountIdAndCustomer_Agent_AgentId(
+            @Param("accountId") Long accountId,
+            @Param("agentId") Long agentId
+    );
 
-    // Locks the account row while an agent updates it, serializing updates with deposits.
+    // Exclude deleted customers
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("""
             SELECT a
@@ -26,6 +34,7 @@ public interface AccountRepository extends JpaRepository<Account, Long>, JpaSpec
             JOIN a.customer c
             WHERE a.accountId = :accountId
               AND c.agent.agentId = :agentId
+              AND c.customerStatus <> 'DELETED'
             """)
     Optional<Account> findByAccountIdAndAgentIdForUpdate(
             @Param("accountId") Long accountId,
@@ -36,13 +45,18 @@ public interface AccountRepository extends JpaRepository<Account, Long>, JpaSpec
 
     Optional<Account> findByCreationIdempotencyKey(String creationIdempotencyKey);
 
-    // Finds an account by its public account number while enforcing agent ownership in the database query itself
+    // Exclude deleted customers
+    @Query("""
+        SELECT a FROM Account a
+        JOIN a.customer c
+        WHERE a.accountNumber = :accountNumber AND c.agent.agentId = :agentId AND c.customerStatus <> 'DELETED'
+        """)
     Optional<Account> findByAccountNumberAndCustomer_Agent_AgentId(
-            String accountNumber,
-            Long agentId
+            @Param("accountNumber") String accountNumber,
+            @Param("agentId") Long agentId
     );
 
-    // Finds and locks an account by its public account number within the authenticated agent's ownership scope before changing its balance
+    // Exclude deleted customers
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("""
             SELECT a
@@ -50,26 +64,35 @@ public interface AccountRepository extends JpaRepository<Account, Long>, JpaSpec
             JOIN a.customer c
             WHERE a.accountNumber = :accountNumber
               AND c.agent.agentId = :agentId
+              AND c.customerStatus <> 'DELETED'
             """)
     Optional<Account> findByAccountNumberAndAgentIdForUpdate(
             @Param("accountNumber") String accountNumber,
             @Param("agentId") Long agentId
     );
 
-
-    // Serializes balance updates and idempotency checks for one account
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT a FROM Account a WHERE a.accountId = :accountId")
     Optional<Account> findByIdForUpdate(@Param("accountId") Long accountId);
 
-    List<Account> findByCustomer_Agent_AgentId(Long agentId);
+    // Exclude deleted customers
+    @Query("""
+        SELECT a FROM Account a
+        JOIN a.customer c
+        WHERE c.agent.agentId = :agentId AND c.customerStatus <> 'DELETED'
+        """)
+    List<Account> findByCustomer_Agent_AgentId(@Param("agentId") Long agentId);
 
-    Page<Account> findByCustomer_Agent_AgentId(Long agentId, Pageable pageable);
+    // Exclude deleted customers
+    @Query("""
+        SELECT a FROM Account a
+        JOIN a.customer c
+        WHERE c.agent.agentId = :agentId AND c.customerStatus <> 'DELETED'
+        """)
+    Page<Account> findByCustomer_Agent_AgentId(@Param("agentId") Long agentId, Pageable pageable);
 
     List<Account> findByCustomer_CustomerId(Long customerId);
 
-    // Locks every account belonging to a customer before deactivation
-    // This serializes customer deactivation with deposits that lock account rows
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("""
             SELECT a

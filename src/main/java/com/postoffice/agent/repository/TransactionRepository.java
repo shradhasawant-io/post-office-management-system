@@ -19,27 +19,39 @@ public interface TransactionRepository extends JpaRepository<Transaction, Long> 
 
     Optional<Transaction> findByIdempotencyKey(String idempotencyKey);
 
-    Page<Transaction> findByTransactionAccountId_AccountId(
-            Long accountId, Pageable pageable);
+        // Exclude deleted customers
+        @Query("""
+        SELECT t FROM Transaction t
+        JOIN t.transactionAccountId a
+        JOIN a.customer c
+        WHERE a.accountId = :accountId AND c.customerStatus <> 'DELETED'
+        """)
+        Page<Transaction> findByTransactionAccountId_AccountId(
+                @Param("accountId") Long accountId, Pageable pageable);
 
-    Page<Transaction> findByTransactionAccountId_Customer_Agent_AgentId(
-            Long agentId, Pageable pageable);
+        // Exclude deleted customers
+        @Query("""
+        SELECT t FROM Transaction t
+        JOIN t.transactionAccountId a
+        JOIN a.customer c
+        WHERE c.agent.agentId = :agentId AND c.customerStatus <> 'DELETED'
+        """)
+        Page<Transaction> findByTransactionAccountId_Customer_Agent_AgentId(
+                @Param("agentId") Long agentId, Pageable pageable);
 
-    // One aggregate query supplies installment counts for all accounts in a page.
-    @Query("""
+        @Query("""
         SELECT t.transactionAccountId.accountId, COUNT(t)
         FROM Transaction t
         WHERE t.transactionAccountId.accountId IN :accountIds
           AND t.transactionType = :transactionType
         GROUP BY t.transactionAccountId.accountId
         """)
-    List<Object[]> countInstallmentsByAccountIds(
-            @Param("accountIds") List<Long> accountIds,
-            @Param("transactionType") TransactionType transactionType
-    );
+        List<Object[]> countInstallmentsByAccountIds(
+                @Param("accountIds") List<Long> accountIds,
+                @Param("transactionType") TransactionType transactionType
+        );
 
-    // One aggregate query supplies cumulative installment numbers for a transaction page.
-    @Query("""
+        @Query("""
         SELECT currentTransaction.transactionId, COUNT(previousTransaction)
         FROM Transaction currentTransaction
         JOIN Transaction previousTransaction
@@ -50,68 +62,70 @@ public interface TransactionRepository extends JpaRepository<Transaction, Long> 
           AND currentTransaction.transactionType = :transactionType
         GROUP BY currentTransaction.transactionId
         """)
-    List<Object[]> countInstallmentsByTransactionIds(
-            @Param("transactionIds") List<Long> transactionIds,
-            @Param("transactionType") TransactionType transactionType
-    );
+        List<Object[]> countInstallmentsByTransactionIds(
+                @Param("transactionIds") List<Long> transactionIds,
+                @Param("transactionType") TransactionType transactionType
+        );
 
+        long countByTransactionAccountId_AccountIdAndTransactionType(
+                Long accountId,
+                TransactionType transactionType
+        );
 
-    long countByTransactionAccountId_AccountIdAndTransactionType(
-            Long accountId,
-            TransactionType transactionType
-    );
+        long countByTransactionAccountId_AccountIdAndTransactionTypeAndTransactionIdLessThanEqual(
+                Long accountId,
+                TransactionType transactionType,
+                Long transactionId
+        );
 
-    long countByTransactionAccountId_AccountIdAndTransactionTypeAndTransactionIdLessThanEqual(
-            Long accountId,
-            TransactionType transactionType,
-            Long transactionId
-    );
+        List<Transaction> findByTransactionAccountId_AccountIdOrderByTransactionIdAsc(
+                Long accountId
+        );
 
-    List<Transaction> findByTransactionAccountId_AccountIdOrderByTransactionIdAsc(
-            Long accountId
-    );
-    //Calculate the total amount for a transaction type on one specific date
-    @Query("""
+        @Query("""
        SELECT COALESCE(SUM(t.transactionAmount), 0)
        FROM Transaction t
        WHERE t.transactionType = :transactionType
        AND t.transactionDate = :date
        """)
-    BigDecimal sumAmountByTypeAndDate(
-            @Param("transactionType") TransactionType transactionType,
-            @Param("date") LocalDate date
-    );
+        BigDecimal sumAmountByTypeAndDate(
+                @Param("transactionType") TransactionType transactionType,
+                @Param("date") LocalDate date
+        );
 
-    //Calculate the total amount between two dates, useful for monthly reports
-    @Query("""
+        @Query("""
        SELECT COALESCE(SUM(t.transactionAmount), 0)
        FROM Transaction t
        WHERE t.transactionType = :transactionType
        AND t.transactionDate >= :startDate
        AND t.transactionDate < :endDate
        """)
-    BigDecimal sumAmountByTypeAndDateRange(
-            @Param("transactionType") TransactionType transactionType,
-            @Param("startDate") LocalDate startDate,
-            @Param("endDate") LocalDate endDate
-    );
+        BigDecimal sumAmountByTypeAndDateRange(
+                @Param("transactionType") TransactionType transactionType,
+                @Param("startDate") LocalDate startDate,
+                @Param("endDate") LocalDate endDate
+        );
 
-    //Retrieve all matching transactions between two dates, including their details.
-    @Query("""
+        // Exclude deleted customers
+        @Query("""
        SELECT t
        FROM Transaction t
+       JOIN t.transactionAccountId a
+       JOIN a.customer c
        WHERE t.transactionType = :type
          AND t.transactionDate >= :startDate
          AND t.transactionDate < :endDate
+         AND c.customerStatus <> 'DELETED'
        ORDER BY t.transactionDate DESC, t.createdAt DESC
        """)
-    List<Transaction> findDepositsInDateRange(
-            @Param("type") TransactionType type,
-            @Param("startDate") LocalDate startDate,
-            @Param("endDate") LocalDate endDate
-    );
+        List<Transaction> findDepositsInDateRange(
+                @Param("type") TransactionType type,
+                @Param("startDate") LocalDate startDate,
+                @Param("endDate") LocalDate endDate
+        );
 
-    @Query("""
+        // Exclude deleted customers
+        @Query("""
     SELECT t
     FROM Transaction t
     JOIN t.transactionAccountId a
@@ -121,22 +135,25 @@ public interface TransactionRepository extends JpaRepository<Transaction, Long> 
       AND t.transactionDate >= :startDate
       AND t.transactionDate < :endDate
       AND agent.agentId = :agentId
+      AND c.customerStatus <> 'DELETED'
     ORDER BY t.transactionDate DESC, t.createdAt DESC
     """)
-    List<Transaction> findDepositsInDateRangeForAgent(
-            @Param("type") TransactionType type,
-            @Param("startDate") LocalDate startDate,
-            @Param("endDate") LocalDate endDate,
-            @Param("agentId") Long agentId
-    );
+        List<Transaction> findDepositsInDateRangeForAgent(
+                @Param("type") TransactionType type,
+                @Param("startDate") LocalDate startDate,
+                @Param("endDate") LocalDate endDate,
+                @Param("agentId") Long agentId
+        );
 
-    @Query("""
+        // Exclude deleted customers
+        @Query("""
     SELECT t
     FROM Transaction t
     JOIN t.transactionAccountId a
     JOIN a.customer c
     WHERE t.transactionType = :type
       AND c.agent.agentId = :agentId
+      AND c.customerStatus <> 'DELETED'
       AND (
             :accountNumber IS NULL
             OR LOWER(a.accountNumber) LIKE LOWER(CONCAT('%', :accountNumber, '%'))
@@ -159,30 +176,35 @@ public interface TransactionRepository extends JpaRepository<Transaction, Long> 
           )
     ORDER BY t.transactionDate DESC, t.createdAt DESC
     """)
-    List<Transaction> searchDepositsForAgent(
-            @Param("type") TransactionType type,
-            @Param("agentId") Long agentId,
-            @Param("accountNumber") String accountNumber,
-            @Param("startDate") LocalDate startDate,
-            @Param("endDate") LocalDate endDate,
-            @Param("amount") BigDecimal amount,
-            @Param("paymentMode") PaymentMode paymentMode
-    );
+        List<Transaction> searchDepositsForAgent(
+                @Param("type") TransactionType type,
+                @Param("agentId") Long agentId,
+                @Param("accountNumber") String accountNumber,
+                @Param("startDate") LocalDate startDate,
+                @Param("endDate") LocalDate endDate,
+                @Param("amount") BigDecimal amount,
+                @Param("paymentMode") PaymentMode paymentMode
+        );
 
-    long countByTransactionAccountId_AccountId(Long accountId);
+        long countByTransactionAccountId_AccountId(Long accountId);
 
-    List<Transaction> findByTransactionAccountId_AccountId(Long accountId);
+        List<Transaction> findByTransactionAccountId_AccountId(Long accountId);
 
-    // Permanently removes transactions belonging to the supplied accounts.
-    // Called only from the transactional customer-deletion workflow.
-    @Modifying(flushAutomatically = true)
-    @Query("""
+        @Modifying(flushAutomatically = true)
+        @Query("""
         DELETE FROM Transaction t
         WHERE t.transactionAccountId.accountId IN :accountIds
         """)
-    int deleteByTransactionAccountId_AccountIdIn(
-            @Param("accountIds") List<Long> accountIds
-    );
+        int deleteByTransactionAccountId_AccountIdIn(
+                @Param("accountIds") List<Long> accountIds
+        );
 
-    List<Transaction> findByTransactionAccountId_Customer_Agent_AgentId(Long agentId);
-}
+        // Exclude deleted customers
+        @Query("""
+        SELECT t FROM Transaction t
+        JOIN t.transactionAccountId a
+        JOIN a.customer c
+        WHERE c.agent.agentId = :agentId AND c.customerStatus <> 'DELETED'
+        """)
+        List<Transaction> findByTransactionAccountId_Customer_Agent_AgentId(@Param("agentId") Long agentId);
+    }

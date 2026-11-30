@@ -1773,7 +1773,7 @@ async function agentCustomers() {
       if (!Array.isArray(result?.content)) {
         throw new Error('Unexpected paginated response from the customers API.');
       }
-      const rows = result.content;
+     const rows = result.content.filter(c => c.customerStatus !== 'DELETED');
       body(
         table(customerCols.slice(0, 8), rows, (c, i) =>
           act('edit', i, 'Edit') +
