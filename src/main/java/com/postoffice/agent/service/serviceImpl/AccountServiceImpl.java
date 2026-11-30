@@ -511,7 +511,7 @@ public class AccountServiceImpl implements AccountService {
 
                                 throw new BusinessException(
                                         "Amount must be a valid number"
-                                );
+                                  );
                             }
 
                             filterPredicate =
@@ -553,9 +553,10 @@ public class AccountServiceImpl implements AccountService {
                             PaymentMode paymentMode;
 
                             try {
+                                // FIX: Added Locale.ROOT
                                 paymentMode =
                                         PaymentMode.valueOf(
-                                                value.trim().toUpperCase()
+                                                value.trim().toUpperCase(Locale.ROOT)
                                         );
                             } catch (IllegalArgumentException ex) {
 
@@ -564,26 +565,19 @@ public class AccountServiceImpl implements AccountService {
                                 );
                             }
 
-                            Join<Account, Transaction> transactionJoin =
-                                    root.join(
-                                            "transactions",
-                                            JoinType.INNER
+                            // FIX: Use EXISTS subquery for performance
+                            jakarta.persistence.criteria.Subquery<Long> subquery = query.subquery(Long.class);
+                            jakarta.persistence.criteria.Root<Transaction> txRoot = subquery.from(Transaction.class);
+
+                            subquery.select(txRoot.get("transactionId"))
+                                    .where(
+                                            criteriaBuilder.equal(txRoot.get("transactionAccountId").get("accountId"), root.get("accountId")),
+                                            criteriaBuilder.equal(txRoot.get("paymentMode"), paymentMode)
                                     );
 
-                            // One account can have multiple transactions
-                            // DISTINCT prevents duplicate Account rows
-                            query.distinct(true);
-
-                            filterPredicate =
-                                    criteriaBuilder.equal(
-                                            transactionJoin.get(
-                                                    "paymentMode"
-                                            ),
-                                            paymentMode
-                                    );
+                            filterPredicate = criteriaBuilder.exists(subquery);
 
                             break;
-
 
                         case "ACCOUNT_STATUS":
 
@@ -591,7 +585,7 @@ public class AccountServiceImpl implements AccountService {
                                 filterPredicate = criteriaBuilder.equal(
                                         root.get("accountStatus"),
                                         AccountStatus.valueOf(
-                                                value.trim().toUpperCase()
+                                                value.trim().toUpperCase(Locale.ROOT) // ✅ FIX
                                         )
                                 );
                             } catch (IllegalArgumentException ex) {
@@ -602,14 +596,13 @@ public class AccountServiceImpl implements AccountService {
 
                             break;
 
-
                         case "ACCOUNT_TYPE":
 
                             try {
                                 filterPredicate = criteriaBuilder.equal(
                                         root.get("accountType"),
                                         AccountType.valueOf(
-                                                value.trim().toUpperCase()
+                                                value.trim().toUpperCase(Locale.ROOT) // ✅ FIX
                                         )
                                 );
                             } catch (IllegalArgumentException ex) {
