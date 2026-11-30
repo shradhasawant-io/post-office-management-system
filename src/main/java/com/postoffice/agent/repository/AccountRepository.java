@@ -1,6 +1,7 @@
 package com.postoffice.agent.repository;
 
 import com.postoffice.agent.entity.Account;
+import com.postoffice.agent.enums.CustomerStatus;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -103,4 +104,12 @@ public interface AccountRepository extends JpaRepository<Account, Long>, JpaSpec
     List<Account> findByCustomer_CustomerIdForUpdate(
             @Param("customerId") Long customerId
     );
+
+    // For Admin
+    @Query("SELECT COUNT(a) FROM Account a WHERE a.customer.customerStatus <> :status")
+    long countByCustomerStatusNot(@Param("status") CustomerStatus status);
+
+    // For Agent
+    @Query("SELECT COUNT(a) FROM Account a WHERE a.customer.agent.agentId = :agentId AND a.customer.customerStatus <> :status")
+    long countByAgentIdAndCustomerStatusNot(@Param("agentId") Long agentId, @Param("status") CustomerStatus status);
 }

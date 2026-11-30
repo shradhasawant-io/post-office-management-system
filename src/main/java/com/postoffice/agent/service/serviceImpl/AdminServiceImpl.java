@@ -10,10 +10,12 @@ import com.postoffice.agent.exception.ResourceNotFoundException;
 import com.postoffice.agent.mapper.AdminMapper;
 import com.postoffice.agent.repository.AdminRepository;
 import com.postoffice.agent.service.AdminService;
-import com.postoffice.agent.security.AuthenticatedAdminService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
@@ -23,21 +25,19 @@ import java.util.List;
 public class AdminServiceImpl implements AdminService {
 
     private final AdminRepository adminRepository;
+    private static final String ADMIN_CREATION_LOCK = "post_office_admin_creation";
+
     private final PasswordEncoder passwordEncoder;
-    private final UsernameUniquenessService usernameUniquenessService;
-    private final AuthenticatedAdminService authenticatedAdminService;
+    private final JdbcTemplate jdbcTemplate;
     private final RefreshTokenService refreshTokenService;
 
     public AdminServiceImpl(
             AdminRepository adminRepository,
             PasswordEncoder passwordEncoder,
-            UsernameUniquenessService usernameUniquenessService,
-            AuthenticatedAdminService authenticatedAdminService,
-            RefreshTokenService refreshTokenService) {
+            JdbcTemplate jdbcTemplate, RefreshTokenService refreshTokenService) {
         this.adminRepository = adminRepository;
         this.passwordEncoder = passwordEncoder;
-        this.usernameUniquenessService = usernameUniquenessService;
-        this.authenticatedAdminService = authenticatedAdminService;
+        this.jdbcTemplate = jdbcTemplate;
         this.refreshTokenService = refreshTokenService;
     }
 
@@ -45,9 +45,13 @@ public class AdminServiceImpl implements AdminService {
     @Transactional
     public AdminResponse createFirstAdmin(AdminRequest request) {
 
-        usernameUniquenessService.acquireGlobalUsernameLock();
+        /*
+         * MySQL named locks are shared across application instances. The lock is
+         * held until the transaction finishes, so another request cannot pass
+         * the count check while this Admin insert is still uncommitted.
+         */
+        acquireAdminCreationLock();
 
-        // Allow public creation only for the first admin
         if (adminRepository.count() > 0) {
             throw new ConflictException(
                     "An admin already exists. Only one admin can be created in the application."
@@ -56,20 +60,69 @@ public class AdminServiceImpl implements AdminService {
 
         log.info("Creating the first admin with username: {}", request.getUsername());
 
-        usernameUniquenessService.validateAdminUsername(request.getUsername(), null);
+        if (adminRepository.existsByUsername(request.getUsername())) {
+            throw new ConflictException("Admin username already exists");
+        }
 
         Admin admin = AdminMapper.toEntity(request);
-
         admin.setPassword(passwordEncoder.encode(request.getPassword()));
         admin.setAdminStatus(AdminStatus.ACTIVE);
 
         Admin savedAdmin = adminRepository.save(admin);
 
-        log.info("First admin created successfully. Admin ID: {}", savedAdmin.getAdminId());
+        log.info("First and only admin created successfully. Admin ID: {}", savedAdmin.getAdminId());
 
         return AdminMapper.toResponse(savedAdmin);
     }
 
+    /**
+     * Acquires a MySQL session-level lock and releases it only after the
+     * surrounding Spring transaction commits or rolls back.
+     */
+    private void acquireAdminCreationLock() {
+
+        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+            throw new IllegalStateException(
+                    "Admin creation must run inside an active transaction."
+            );
+        }
+
+        Integer lockAcquired = jdbcTemplate.queryForObject(
+                "SELECT GET_LOCK(?, 10)",
+                Integer.class,
+                ADMIN_CREATION_LOCK
+        );
+
+        if (!Integer.valueOf(1).equals(lockAcquired)) {
+            throw new ConflictException(
+                    "Admin creation is already being processed. Please try again."
+            );
+        }
+
+        TransactionSynchronizationManager.registerSynchronization(
+                new TransactionSynchronization() {
+                    @Override
+                    public void afterCompletion(int status) {
+                        try {
+                            Integer lockReleased = jdbcTemplate.queryForObject(
+                                    "SELECT RELEASE_LOCK(?)",
+                                    Integer.class,
+                                    ADMIN_CREATION_LOCK
+                            );
+
+                            if (!Integer.valueOf(1).equals(lockReleased)) {
+                                log.error("Could not release the Admin creation database lock. Result: {}", lockReleased);
+                            }
+                        } catch (Exception exception) {
+                            // Do not hide the transaction result; closing the DB session also releases its named locks.
+                            log.error("Error while releasing the Admin creation database lock", exception);
+                        }
+                    }
+                }
+        );
+    }
+
+    //Get Admins By ID
     //Get Admins By ID
     @Override
     @Transactional(readOnly = true)
@@ -80,8 +133,9 @@ public class AdminServiceImpl implements AdminService {
         Admin admin = adminRepository.findById(adminId)
                 .orElseThrow(() -> {
                     log.warn("Admin not found with ID: {}", adminId);
-                    return new RuntimeException("Admin not found with id: " + adminId);
+                    return new ResourceNotFoundException("Admin not found with id: " + adminId);
                 });
+
         return AdminMapper.toResponse(admin);
     }
 
@@ -103,17 +157,9 @@ public class AdminServiceImpl implements AdminService {
     @Transactional
     public AdminResponse updateAdmin(Long adminId, AdminRequest request) {
 
-        // Acquire before repository reads so a waiting transaction does not
-        // validate against an earlier MySQL REPEATABLE READ snapshot.
-        usernameUniquenessService.acquireGlobalUsernameLock();
-
         log.info("Updating admin with ID: {}", adminId);
-
         Admin existingAdmin = adminRepository.findById(adminId)
-                .orElseThrow(() -> {
-                    log.warn("Admin update failed. Admin not found with ID: {}", adminId);
-                    return new RuntimeException("Admin not found with id: " + adminId);
-                });
+                .orElseThrow(() -> new ResourceNotFoundException("Admin not found with id: " + adminId));
 
         String originalUsername = existingAdmin.getUsername();
         boolean credentialsChanged = false;
@@ -123,8 +169,9 @@ public class AdminServiceImpl implements AdminService {
                 && !request.getUsername().isBlank()
                 && !request.getUsername().equals(existingAdmin.getUsername())) {
 
-            usernameUniquenessService.validateAdminUsername(
-                    request.getUsername(), adminId);
+            if (adminRepository.existsByUsername(request.getUsername())) {
+                throw new ResourceNotFoundException("Admin not found with id: " + adminId);
+            }
 
             existingAdmin.setUsername(request.getUsername());
             credentialsChanged = true;
@@ -164,48 +211,23 @@ public class AdminServiceImpl implements AdminService {
     @Transactional
     public AdminResponse deactivateAdmin(Long adminId) {
 
-        Long authenticatedAdminId =
-                authenticatedAdminService.getAuthenticatedAdminId();
-
-        // Lock every currently active Admin row in a deterministic order.
-        // Concurrent deactivation requests serialize on these rows.
-        List<Admin> activeAdmins =
-                adminRepository.findAllByAdminStatusOrderByAdminIdAsc(
-                        AdminStatus.ACTIVE
-                );
-
-        if (authenticatedAdminId.equals(adminId)) {
-            throw new BusinessException(
-                    "You cannot deactivate your own admin account"
-            );
-        }
+        log.info("Deactivating admin with ID: {}", adminId);
 
         Admin admin = adminRepository.findById(adminId)
-                .orElseThrow(() ->
-                        new ResourceNotFoundException(
-                                "Admin not found with id: " + adminId
-                        )
-                );
+                .orElseThrow(() -> new ResourceNotFoundException("Admin not found with id: " + adminId));
 
         if (admin.getAdminStatus() == AdminStatus.INACTIVE) {
+
+            log.warn("Admin is already inactive. Admin ID: {}", adminId);
             throw new BusinessException("Admin is already inactive");
         }
 
-        if (activeAdmins.size() <= 1) {
-            throw new BusinessException(
-                    "The last active admin cannot be deactivated"
-            );
-        }
 
         admin.setAdminStatus(AdminStatus.INACTIVE);
         refreshTokenService.revokeAll(admin.getUsername());
         Admin deactivatedAdmin = adminRepository.save(admin);
 
-        log.info(
-                "Admin {} deactivated by Admin {}",
-                adminId,
-                authenticatedAdminId
-        );
+        log.info("Admin deactivated successfully. Admin ID: {}", adminId);
 
         return AdminMapper.toResponse(deactivatedAdmin);
     }
