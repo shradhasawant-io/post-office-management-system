@@ -41,9 +41,9 @@ public class Customer {
     @NotNull(message = "Date of birth is required")
     private LocalDate dob;
 
-    @Column(nullable = false)
+    @Enumerated(EnumType.STRING)
+    @Column(name = "gender")
     private Gender gender;
-
 
     @Column(nullable = false)
     @NotBlank(message = "Address is required")
