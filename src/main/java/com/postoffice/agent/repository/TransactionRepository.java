@@ -1,6 +1,7 @@
 package com.postoffice.agent.repository;
 
 import com.postoffice.agent.entity.Transaction;
+import com.postoffice.agent.enums.CustomerStatus;
 import com.postoffice.agent.enums.PaymentMode;
 import com.postoffice.agent.enums.TransactionType;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -207,4 +208,26 @@ public interface TransactionRepository extends JpaRepository<Transaction, Long> 
         WHERE c.agent.agentId = :agentId AND c.customerStatus <> 'DELETED'
         """)
         List<Transaction> findByTransactionAccountId_Customer_Agent_AgentId(@Param("agentId") Long agentId);
-    }
+    // =====================================================================
+    // --- FIXED DASHBOARD QUERIES (Using exact Entity field names) ---
+    // =====================================================================
+
+    // --- FOR ADMIN ---
+    @Query("SELECT COALESCE(SUM(t.transactionAmount), 0) FROM Transaction t " +
+            "WHERE t.transactionType = :type AND t.transactionDate = :date AND t.transactionAccountId.customer.customerStatus <> :deletedStatus")
+    BigDecimal sumAmountGlobal(@Param("type") TransactionType type, @Param("date") LocalDate date, @Param("deletedStatus") CustomerStatus deletedStatus);
+
+    @Query("SELECT COALESCE(SUM(t.transactionAmount), 0) FROM Transaction t " +
+            "WHERE t.transactionType = :type AND t.transactionDate >= :from AND t.transactionDate < :to AND t.transactionAccountId.customer.customerStatus <> :deletedStatus")
+    BigDecimal sumAmountRangeGlobal(@Param("type") TransactionType type, @Param("from") LocalDate from, @Param("to") LocalDate to, @Param("deletedStatus") CustomerStatus deletedStatus);
+
+
+    @Query("SELECT COALESCE(SUM(t.transactionAmount), 0) FROM Transaction t " +
+            "WHERE t.transactionType = :type AND t.transactionDate = :date AND t.transactionAccountId.customer.agent.agentId = :agentId AND t.transactionAccountId.customer.customerStatus <> :deletedStatus")
+    BigDecimal sumAmountForAgent(@Param("type") TransactionType type, @Param("date") LocalDate date, @Param("agentId") Long agentId, @Param("deletedStatus") CustomerStatus deletedStatus);
+
+    @Query("SELECT COALESCE(SUM(t.transactionAmount), 0) FROM Transaction t " +
+            "WHERE t.transactionType = :type AND t.transactionDate >= :from AND t.transactionDate < :to AND t.transactionAccountId.customer.agent.agentId = :agentId AND t.transactionAccountId.customer.customerStatus <> :deletedStatus")
+    BigDecimal sumAmountRangeForAgent(@Param("type") TransactionType type, @Param("from") LocalDate from, @Param("to") LocalDate to, @Param("agentId") Long agentId, @Param("deletedStatus") CustomerStatus deletedStatus);
+
+}

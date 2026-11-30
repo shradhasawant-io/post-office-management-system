@@ -4,5 +4,7 @@ import com.postoffice.agent.dto.dashboard.DashboardResponse;
 
 public interface DashboardService {
 
-    DashboardResponse getDashboardSummary();
+    DashboardResponse getAdminDashboard();
+
+    DashboardResponse getAgentDashboard();
 }

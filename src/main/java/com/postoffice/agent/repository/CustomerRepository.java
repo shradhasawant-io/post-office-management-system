@@ -116,4 +116,9 @@ public interface CustomerRepository extends JpaRepository<Customer, Long> {
             Long customerId,
             Long agentId
     );
+
+    long countByCustomerStatusNot(CustomerStatus status);
+
+    // For Agent
+    long countByAgent_AgentIdAndCustomerStatusNot(Long agentId, CustomerStatus status);
 }

@@ -1132,14 +1132,16 @@ async function adminDashboard() {
   setActions('');
 
   loading();
+ try {
+        let d;
 
-  try {
-
-    const d =
-      await api(
-        'GET',
-        '/api/dashboard'
-      );
+        if (state.role === 'ADMIN') {
+            d = await api('GET', '/api/dashboard/admin');
+        } else if (state.role === 'AGENT') {
+            d = await api('GET', '/api/dashboard/agent');
+        } else {
+            throw new Error('Invalid user role');
+        }
 
     const tile =
       (l, v) =>
