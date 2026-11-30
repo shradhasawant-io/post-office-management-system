@@ -54,6 +54,8 @@ public class Account {
     @Column(nullable = false)
     private LocalDate startDate;
 
+
+    @Column(name = "end_date")
     private LocalDate endDate;
 
     @Column(nullable = false, precision = 15, scale = 2)

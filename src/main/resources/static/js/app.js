@@ -785,14 +785,7 @@ function accountForm(
         label: 'Start date',
         type: 'date',
         required: true
-      },
-
-      ...(existing ? [{
-        name: 'accountStatus',
-        label: 'Account status',
-        options: ENUMS.accountStatus,
-        required: true
-      }] : [])
+      }
     ],
 
     values:
