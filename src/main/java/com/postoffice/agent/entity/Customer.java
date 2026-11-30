@@ -4,6 +4,8 @@ import com.postoffice.agent.enums.CustomerStatus;
 import com.postoffice.agent.enums.Gender;
 import jakarta.persistence.*;
 import jakarta.validation.constraints.Email;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import lombok.*;
 
@@ -36,13 +38,15 @@ public class Customer {
     private String mobile;
 
     @Column(nullable = false)
+    @NotNull(message = "Date of birth is required")
     private LocalDate dob;
 
-    @Enumerated(EnumType.STRING)
     @Column(nullable = false)
     private Gender gender;
 
+
     @Column(nullable = false)
+    @NotBlank(message = "Address is required")
     private String address;
 
     @Column(nullable = false, length = 50)
