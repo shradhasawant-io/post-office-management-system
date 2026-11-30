@@ -180,10 +180,17 @@ public class CustomerServiceImpl implements CustomerService {
     public Page<CustomerResponse> searchCustomers(String keyword, Pageable pageable) {
         validatePageable(pageable);
         Long agentId = authenticatedAgentService.getAuthenticatedAgentId();
-        String normalizedKeyword = keyword == null ? "" : keyword.trim();
+
+        String rawKeyword = keyword == null ? "" : keyword.trim();
+
+        // Escape SQL wildcard characters to prevent full-table scans
+        String safeKeyword = rawKeyword
+                .replace("\\", "\\\\")
+                .replace("%", "\\%")
+                .replace("_", "\\_");
 
         return customerRepository.searchCustomersByAgent(
-                        normalizedKeyword, agentId, CustomerStatus.DELETED, pageable)
+                        safeKeyword, agentId, CustomerStatus.DELETED, pageable)
                 .map(CustomerMapper::toResponse);
     }
 
